@@ -3,13 +3,14 @@ import { TROPHIES, healthDue, correlations, MIN_CORR_N } from './algo.js';
 import { seg } from './v-log.js';
 import { icon } from './icons.js';
 import { diverging } from './charts.js';
-import { renderToys, renderLibrary } from './v-collections.js';
+import { renderToys, renderLibrary, renderFantasies } from './v-collections.js';
 
 const SUBS = [
   { id: 'benessere', label: 'Benessere', about: 'Check-in quotidiani e cosa muove la tua voglia' },
   { id: 'salute', label: 'Salute', about: 'Test IST, visite, note per il medico, scadenze' },
   { id: 'toy', label: 'Toy', about: 'Inventario, pulizia dopo l\'uso, lista dei desideri' },
   { id: 'libreria', label: 'Libreria', about: 'I tuoi link e contenuti, con tag e voti' },
+  { id: 'fantasie', label: 'Fantasie', about: 'Il tuo diario, con tag, voti e ricerca' },
   { id: 'idee', label: 'Idee', about: 'Cose da provare, obiettivi, preferiti' },
   { id: 'trofei', label: 'Trofei', about: 'Quelli sbloccati e quelli a un passo' },
   { id: 'sicurezza', label: 'Impostazioni', about: 'Profilo, modalità discreta, blocco, passphrase, sync, backup' },
@@ -25,7 +26,7 @@ export function renderMore(main, App, setTitle) {
   }
   setTitle(view.label);
   main.append(h('a', { class: 'back', href: '#/altro' }, icon('back'), 'Altro'));
-  ({ benessere, salute, toy: renderToys, libreria: renderLibrary, idee, trofei, sicurezza })[view.id](main, App);
+  ({ benessere, salute, toy: renderToys, libreria: renderLibrary, fantasie: renderFantasies, idee, trofei, sicurezza })[view.id](main, App);
 }
 
 // ---------- Benessere ----------

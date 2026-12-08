@@ -270,7 +270,9 @@ textarea { min-height: 96px; resize: vertical; line-height: 1.5; }
 }
 .chip:active { transform: scale(.95); }
 .chip[aria-pressed="true"] { background: var(--red-deep); border-color: var(--red); color: var(--ink); }
-.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); }
+.seg { display: inline-flex; flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; border: 1px solid var(--line); }
+.seg::-webkit-scrollbar { display: none; }
+.seg button { flex: none; white-space: nowrap; }
 .seg button {
   position: relative; border: 0; background: none; padding: 0 14px; min-height: 44px; cursor: pointer; color: var(--muted); font-size: .92rem; font-weight: 560;
   transition: color .2s, background .2s;
@@ -389,6 +391,7 @@ body.veiled #app, body.veiled .run, body.veiled .sheet-wrap { filter: blur(28px)
 .star svg { width: 16px; height: 16px; fill: var(--red); stroke: var(--red); display: block; }
 .btn svg { width: 18px; height: 18px; }
 .chips.sugg .chip { border-style: dashed; color: var(--muted); }
+.item .excerpt { color: var(--muted); font-size: .9rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
 .chips.sugg:empty { display: none; }
 .rows > .clean strong { color: var(--warn); }
 .rows > .clean .side { color: var(--warn); }

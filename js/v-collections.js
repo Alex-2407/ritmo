@@ -115,6 +115,74 @@ export function renderToys(main, App) {
     gone.length ? h('section', { class: 'stack' }, h('h2', null, 'Dismessi'), h('div', { class: 'list' }, gone.map(toyItem))) : null));
 }
 
+// ---------- Diario delle fantasie ----------
+// Testo libero scritto dall'utente: l'app lo conserva, lo cerca e lo collega alle sessioni, non ne genera.
+export const FANT_STATI = [['idea', 'Idea'], ['solo fantasia', 'Solo fantasia'], ['provata con partner', 'Provata']];
+
+export function openFantasy(App, ex) {
+  const V = App.V;
+  const ctx = App.ctx();
+  const r = ex || { id: uid(), titolo: '', testo: '', tag: [], voto: null, stato: 'idea', creata: new Date().toISOString() };
+  const titolo = h('input', { type: 'text', value: r.titolo, required: true, maxlength: 120 });
+  const testo = h('textarea', { rows: 8, placeholder: 'Scrivila come vuoi: è cifrata e la leggi solo tu.' }, r.testo || '');
+  const stato = seg(FANT_STATI, r.stato || 'idea');
+  const tags = tagInput(allTags(ctx), r.tag || []);
+  const voto = scale('Voto', r.voto ?? 7);
+  const used = ctx.sessions.filter(s => s.fantasyIds?.includes(r.id));
+  const close = sheet(ex ? 'Fantasia' : 'Nuova fantasia', h('form', {
+    class: 'stack', onsubmit: async e => {
+      e.preventDefault();
+      await V.put('fantasies', { ...r, titolo: titolo.value.trim(), testo: testo.value, tag: tags.get(), voto: voto.get(), stato: stato.get() });
+      close(); toast('Fantasia salvata'); App.refresh();
+    },
+  },
+  field('Titolo', titolo), field('Testo', testo), field('Stato', stato), field('Tag', tags), field('Voto', voto),
+  ex ? h('p', { class: 'small faint' }, `Scritta il ${fmtDayLong(r.creata)}. ${used.length ? `Collegata a ${used.length} ${used.length === 1 ? 'sessione' : 'sessioni'}.` : 'Non ancora collegata a una sessione.'}`) : null,
+  h('div', { class: 'row between' },
+    ex ? h('button', { type: 'button', class: 'btn danger', onclick: async () => {
+      if (await confirmSheet('Eliminare la fantasia?', 'Le sessioni collegate restano, senza il collegamento.', 'Elimina', { danger: true })) { await V.remove('fantasies', r.id); close(); App.refresh(); }
+    } }, 'Elimina') : h('span'),
+    h('button', { class: 'btn primary' }, 'Salva'))), { wide: true });
+}
+
+export function renderFantasies(main, App) {
+  const ctx = App.ctx();
+  const state = { q: '', tag: null, stato: 'tutte' };
+  const list = h('div', { class: 'list' });
+  const counts = {};
+  for (const f of ctx.fantasies) for (const t of f.tag || []) counts[t] = (counts[t] || 0) + 1;
+  const topTags = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 14).map(x => x[0]);
+  const search = h('input', { type: 'search', placeholder: 'Cerca nel testo, nei titoli e nei tag', 'aria-label': 'Cerca nelle fantasie', oninput: () => { state.q = search.value.trim().toLowerCase(); draw(); } });
+  const tagFilter = chips(topTags, [], { multi: false, onChange: v => { state.tag = v[0] || null; draw(); } });
+  const statoF = seg([['tutte', 'Tutte'], ...FANT_STATI], 'tutte', v => { state.stato = v; draw(); });
+  const sessCount = id => ctx.sessions.filter(s => s.fantasyIds?.includes(id)).length;
+  const draw = () => {
+    clear(list);
+    const xs = ctx.fantasies.filter(f => (state.stato === 'tutte' || f.stato === state.stato) && (!state.tag || f.tag?.includes(state.tag)) &&
+      (!state.q || [f.titolo, f.testo, ...(f.tag || [])].join(' ').toLowerCase().includes(state.q)))
+      .sort((a, b) => (b.voto || 0) - (a.voto || 0) || String(b.creata).localeCompare(String(a.creata)));
+    if (!xs.length) {
+      list.append(h('div', { class: 'empty' }, ctx.fantasies.length ? 'Niente corrisponde alla ricerca.' : 'Qui scrivi le tue fantasie: quelle da tenere in testa e quelle da provare. Puoi collegarle alle sessioni per vedere quali funzionano davvero.'));
+      return;
+    }
+    for (const f of xs) {
+      const n = sessCount(f.id);
+      list.append(h('button', { class: 'item fant', onclick: () => openFantasy(App, f) },
+        h('div', { class: 'stack', style: 'gap:4px;min-width:0' },
+          h('span', { style: 'font-weight:640' }, f.titolo),
+          f.testo ? h('span', { class: 'excerpt' }, f.testo) : null,
+          h('span', { class: 'meta' }, [FANT_STATI.find(s => s[0] === f.stato)?.[1], n ? `${n} ${n === 1 ? 'sessione' : 'sessioni'}` : null, ...(f.tag || []).map(t => `#${t}`)].filter(Boolean).join(', '))),
+        h('div', { class: `big ${f.voto >= 8 ? 'hi' : ''}` }, f.voto ?? '–')));
+    }
+  };
+  main.append(h('div', { class: 'stack-l' },
+    h('div', { class: 'stack' },
+      h('button', { class: 'btn primary', style: 'justify-self:start', onclick: () => openFantasy(App) }, 'Scrivi una fantasia'),
+      h('p', { class: 'small faint prose' }, 'Testo cifrato come tutto il resto. Ritmo non scrive fantasie al posto tuo: le organizza e le collega ai tuoi dati.')),
+    h('section', { class: 'stack' }, search, topTags.length ? tagFilter : null, statoF, list)));
+  draw();
+}
+
 // ---------- Libreria contenuti ----------
 export const LIB_TIPI = [['video', 'Video'], ['sito', 'Sito'], ['audio', 'Audio'], ['immagine', 'Immagine'], ['altro', 'Altro']];
 export const allTags = ctx => [...new Set([...ctx.library.flatMap(x => x.tag || []), ...ctx.fantasies.flatMap(x => x.tag || [])])];

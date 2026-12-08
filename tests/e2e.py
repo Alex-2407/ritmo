@@ -15,7 +15,7 @@ def check(name, ok, info=''):
     if not ok: fails.append(name)
 
 SCREENS=[('oggi','oggi'),('diario','diario'),('guida','guida'),('statistiche','stats'),('altro','altro'),('altro/benessere','benessere'),
-         ('altro/salute','salute'),('altro/idee','idee'),('altro/trofei','trofei'),('altro/sicurezza','impostazioni'),('guida/tecniche','tecniche'),('altro/toy','toy'),('altro/libreria','libreria')]
+         ('altro/salute','salute'),('altro/idee','idee'),('altro/trofei','trofei'),('altro/sicurezza','impostazioni'),('guida/tecniche','tecniche'),('altro/toy','toy'),('altro/libreria','libreria'),('altro/fantasie','fantasie')]
 
 async def screens(p, suffix):
     for tab,fn in SCREENS:
@@ -80,6 +80,9 @@ async () => {
   const libs=[['Video lento, pov','video',['pov','lento']],['Audio guidato','audio',['voce','lento']],['Raccolta preferita','sito',['amatoriale']],['Clip coppia','video',['coppia','pov']]];
   for (let j=0;j<libs.length;j++) await V.put('library',{id:'l'+j,titolo:libs[j][0],url:'https://example.com/'+j,tipo:libs[j][1],tag:libs[j][2],voto:6+j,note:'',preferito:j===0,usi:j*3,ultimoUso:null});
   for (let i=0;i<70;i+=4){ const s=V.getRec('sessions','s'+i); await V.put('sessions',{...s,toyIds:i%8===0?['t1']:['t2'],libraryIds:['l'+(i%4)]}); }
+  const fants=[['In doccia, acqua calda','Scena scritta dall\'utente: doccia, luce bassa.',['doccia','lento'],8,'solo fantasia'],['Hotel dopo cena','Testo personale di prova.',['coppia','hotel'],9,'idea'],['Mattina presto','Appunto breve.',['mattina'],6,'provata con partner']];
+  for (let j=0;j<fants.length;j++) await V.put('fantasies',{id:'f'+j,titolo:fants[j][0],testo:fants[j][1],tag:fants[j][2],voto:fants[j][3],stato:fants[j][4],creata:day(j*9).toISOString()});
+  for (let i=2;i<70;i+=6){ const s=V.getRec('sessions','s'+i); await V.put('sessions',{...s,fantasyIds:['f'+(i%3)]}); }
   const s1=V.getRec('sessions','s1'); await V.put('sessions',{...s1,stimuli:['Mani','Giocattolo']});
   return V.list('sessions').length;
 }
@@ -251,6 +254,28 @@ async def main():
         stats_txt = await p.inner_text('main')
         check('statistiche per toy e contenuti', all(t in stats_txt for t in ['Toy', 'Contenuti', '#pov']))
         check('nessuna richiesta di rete verso i siti della libreria', not ext, ', '.join(ext))
+        # ---- fase 4: diario delle fantasie ----
+        await p.evaluate("location.hash='#/altro/fantasie'"); await p.wait_for_timeout(400)
+        await p.click('text=Scrivi una fantasia'); await p.wait_for_selector('.sheet textarea')
+        await p.fill('.sheet input[type=text]', 'Fantasia di prova'); await p.fill('.sheet textarea', 'Testo ZEBRAMARKER scritto da me.')
+        await p.fill('.sheet .tag-input input', 'doccia'); await p.keyboard.press('Enter')
+        await p.click('.sheet .seg button:has-text("Solo fantasia")')
+        await p.click('.sheet button:has-text("Salva")'); await p.wait_for_timeout(500)
+        await p.fill('main input[type=search]', 'zebramarker'); await p.wait_for_timeout(200)
+        titles = await p.evaluate("[...document.querySelectorAll('main .item')].map(i=>i.innerText.split('\\n')[0])")
+        check('ricerca nel testo delle fantasie', titles == ['Fantasia di prova'], ','.join(titles))
+        await p.fill('main input[type=search]', ''); await p.click('main .chip:has-text("doccia")'); await p.wait_for_timeout(200)
+        n_doccia = await p.evaluate("document.querySelectorAll('main .item').length")
+        check('filtro per tag delle fantasie', n_doccia == 2, n_doccia)
+        await p.screenshot(path=SHOTS+'28-fantasie.png', full_page=True)
+        await p.evaluate("location.hash='#/oggi'"); await p.wait_for_timeout(300)
+        await p.click('.quick button:has-text("Registra")'); await p.wait_for_selector('.sheet'); await p.wait_for_timeout(300)
+        await p.click('.sheet .chip:has-text("Fantasia di prova")')
+        await p.click('.sheet button:has-text("Salva sessione")'); await p.wait_for_timeout(500)
+        fid = await vault(p, "V.list('fantasies').find(f=>f.titolo==='Fantasia di prova').id")
+        check('sessione collegata a una fantasia', await vault(p, f"V.list('sessions').some(s=>s.fantasyIds?.includes('{fid}'))"))
+        raw2=await p.evaluate("""new Promise(r=>{const q=indexedDB.open('ritmo');q.onsuccess=()=>{const t=q.result.transaction('kv').objectStore('kv').get('vault');t.onsuccess=()=>r(JSON.stringify(t.result))}})""")
+        check('testo delle fantasie cifrato in IndexedDB', 'ZEBRAMARKER' not in raw2 and 'example.com' not in raw2)
         await p.evaluate("location.hash='#/guida/tecniche'"); await p.wait_for_timeout(300)
         await p.click('main .chip:has-text("Toy")'); await p.wait_for_timeout(200)
         check('filtro per categoria', await p.evaluate("[...document.querySelectorAll('main .item')].length") == 3)

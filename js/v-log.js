@@ -63,6 +63,8 @@ export function openSessionForm(App, existing, prefill = {}) {
   const toys = pickChips(toyOpts, r.toyIds || [], { empty: 'Nessun toy nell\'inventario. Aggiungili in Altro → Toy.' });
   const libOpts = V.list('library').sort((a, b) => (b.preferito - a.preferito) || ((b.usi || 0) - (a.usi || 0))).map(x => [x.id, x.titolo]);
   const content = pickChips(libOpts, r.libraryIds || [], { empty: 'La libreria è vuota. Aggiungi i tuoi link in Altro → Libreria.' });
+  const fantOpts = V.list('fantasies').sort((a, b) => (b.voto || 0) - (a.voto || 0)).map(f => [f.id, f.titolo]);
+  const fantasy = pickChips(fantOpts, r.fantasyIds || [], { empty: 'Nessuna fantasia nel diario. Scrivile in Altro → Fantasie.' });
   const technique = h('select', null, h('option', { value: '' }, 'Nessuna in particolare'),
     TECHNIQUES.map(t => h('option', { value: t.id, selected: t.id === r.techniqueId }, t.nome)));
   const partner = h('input', { type: 'text', value: r.partner || '', placeholder: 'Nome o iniziale (facoltativo)' });
@@ -82,7 +84,7 @@ export function openSessionForm(App, existing, prefill = {}) {
         pace: pace.get(), orgasm: orgasm.get(), intensity: orgasm.get() ? intensity.get() : null, satisfaction: satisfaction.get(),
         edgeCycles: Number(cycles.value) || 0, stimuli: stim.get(), notes: notes.value.trim(), techniqueId: technique.value || null,
         partner: kind.get() === 'partner' ? partner.value.trim() : '', protection: kind.get() === 'partner' ? protection.get() : null,
-        toyIds: toys.get(), libraryIds: content.get(),
+        toyIds: toys.get(), libraryIds: content.get(), fantasyIds: fantasy.get(),
       };
       await V.put('sessions', rec);
       // I contenuti collegati ora contano come usati (solo quelli aggiunti adesso, per non contare due volte).
@@ -103,6 +105,7 @@ export function openSessionForm(App, existing, prefill = {}) {
   field('Quanto ti è piaciuta nel complesso', satisfaction),
   field('Toy usati', toys),
   field('Contenuto usato', content),
+  field('Fantasia', fantasy),
   field('Cosa hai usato', stim),
   partnerBox,
   field('Note', notes),
