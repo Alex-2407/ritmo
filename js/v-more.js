@@ -1,8 +1,8 @@
-import { h, s, clear, uid, sheet, scale, chips, field, toggle, toast, confirmSheet, dayKey, parseDay, fmtDay, fmtDayLong, round1 } from './util.js';
-import { TROPHIES, healthDue, correlations, MIN_CORR_N } from './algo.js';
+import { h, s, clear, uid, sheet, scale, chips, field, toggle, toast, confirmSheet, dayKey, parseDay, fmtDay, fmtDayLong, round1, fmtNum } from './util.js';
+import { TROPHIES, healthDue, correlations, MIN_CORR_N, morningTrend, challengeState } from './algo.js';
 import { seg } from './v-log.js';
 import { icon } from './icons.js';
-import { diverging } from './charts.js';
+import { diverging, bars } from './charts.js';
 import { renderToys, renderLibrary, renderFantasies } from './v-collections.js';
 
 const SUBS = [
@@ -40,17 +40,18 @@ export function openCheckin(App, day = dayKey()) {
   const training = seg([['riposo', 'Riposo'], ['pesi', 'Pesi'], ['cardio', 'Cardio'], ['entrambi', 'Entrambi']], c.training);
   const diet = seg([['deficit', 'Deficit'], ['mantenimento', 'Mantenimento'], ['surplus', 'Surplus']], c.diet);
   const alcohol = seg([[false, 'No'], [true, 'Sì']], !!c.alcohol);
+  const morning = seg([[null, 'Non so'], ['si', 'Sì'], ['parziale', 'Parziale'], ['no', 'No']], c.morningErection ?? null);
   const notes = h('input', { type: 'text', value: c.notes || '', placeholder: 'Facoltativo' });
   const close = sheet('Check-in', h('form', {
     class: 'stack', onsubmit: async e => {
       e.preventDefault();
       const d = date.value || dayKey();
       if (d !== c.day && ex) await V.remove('checkins', c.day);
-      await V.put('checkins', { id: d, day: d, desire: desire.get(), energy: energy.get(), mood: mood.get(), stress: stress.get(), sleep: Number(sleep.value) || null, training: training.get(), diet: diet.get(), alcohol: alcohol.get(), notes: notes.value.trim() });
+      await V.put('checkins', { id: d, day: d, desire: desire.get(), energy: energy.get(), mood: mood.get(), stress: stress.get(), sleep: Number(sleep.value) || null, training: training.get(), diet: diet.get(), alcohol: alcohol.get(), morningErection: morning.get(), notes: notes.value.trim() });
       close(); toast('Check-in salvato'); App.refresh();
     },
   },
-  field('Giorno', date), field('Voglia di sesso', desire), field('Energia', energy), field('Umore', mood), field('Stress', stress),
+  field('Giorno', date), field('Erezione al mattino', morning, 'Al risveglio, senza stimolarti. È un buon indicatore della salute di vasi e ormoni.'), field('Voglia di sesso', desire), field('Energia', energy), field('Umore', mood), field('Stress', stress),
   h('div', { class: 'grid2' }, field('Ore di sonno', sleep), field('Alcol', alcohol)),
   field('Allenamento', training), field('Alimentazione', diet), field('Note', notes),
   h('button', { class: 'btn primary block' }, 'Salva check-in')));
@@ -64,6 +65,8 @@ function benessere(main, App) {
     h('div', { class: `big ${c.desire >= 8 ? 'hi' : ''}`, 'aria-label': `voglia ${c.desire}` }, c.desire))));
   main.append(h('div', { class: 'stack-l' },
     h('button', { class: 'btn primary block', onclick: () => openCheckin(App) }, 'Check-in di oggi'),
+    morningSection(ctx),
+    challengeSection(App, ctx),
     h('section', { class: 'stack' },
       h('h2', null, 'Cosa muove la tua voglia'),
       h('p', { class: 'small muted' }, ctx.checkins.length < MIN_CORR_N
@@ -72,6 +75,56 @@ function benessere(main, App) {
       diverging(cors)),
     h('section', { class: 'stack' }, h('h2', null, 'Storico'), h('p', { class: 'small faint' }, 'Il numero a destra è la voglia.'),
       ctx.checkins.length ? list : h('div', { class: 'empty' }, 'Nessun check-in ancora.'))));
+}
+
+function morningSection(ctx) {
+  const m = morningTrend(ctx.checkins);
+  return h('section', { class: 'stack' },
+    h('h2', null, 'Erezione al mattino'),
+    m.answered ? bars(m.rows.map((r, i) => ({ label: fmtDay(r.a).split(' ').slice(1).join(' '), value: r.pct ?? 0, showLabel: i % 2 === 0,
+      tip: r.n ? `settimana dal ${fmtDay(r.a)}: ${r.pct}% su ${r.n} ${r.n === 1 ? 'mattina' : 'mattine'}` : `settimana dal ${fmtDay(r.a)}: nessun dato` })), { unit: '%' })
+      : h('p', { class: 'small muted' }, 'Rispondi alla domanda nel check-in: qui vedrai l\'andamento settimana per settimana.'),
+    m.absent ? h('div', { class: 'safety', role: 'note' }, h('strong', null, 'Da tenere d\'occhio'),
+      h('p', null, 'Nelle ultime tre settimane non hai mai segnato un\'erezione piena al mattino. Può dipendere da sonno, stress o alcol, ma se continua per settimane è meglio parlarne col medico: a volte è il primo segnale di un problema circolatorio od ormonale.')) : null,
+    h('p', { class: 'small faint prose' }, 'Percentuale di mattine con erezione (parziale conta metà). Se mancano per settimane, parlane col medico.'));
+}
+
+function challengeSection(App, ctx) {
+  const V = App.V;
+  const c = challengeState(ctx);
+  const st = V.settings();
+  const log = st.challengeLog || [];
+  const sec = h('section', { class: 'stack' }, h('h2', null, 'Sfida di astinenza'));
+  if (!c.active) {
+    const goal = seg([[3, '3 giorni'], [7, '7 giorni'], [14, '14 giorni'], [30, '30 giorni']], 7);
+    sec.append(
+      h('p', { class: 'muted prose' }, 'Facoltativa. Scegli quanti giorni stare senza venire: alla fine confronto l\'intensità del primo orgasmo con la media delle tue ultime dieci sessioni. Puoi fare edging nel frattempo, basta non arrivare all\'orgasmo.'),
+      h('p', { class: 'small faint' }, `${c.current != null ? `Sono ${c.current} ${c.current === 1 ? 'giorno' : 'giorni'} dall'ultimo orgasmo. ` : ''}Record: ${c.record} ${c.record === 1 ? 'giorno' : 'giorni'}.`),
+      field('Obiettivo', goal),
+      h('button', { class: 'btn primary', style: 'justify-self:start', onclick: async () => { await V.saveSettings({ challenge: { goalDays: goal.get(), startedAt: new Date().toISOString() } }); toast('Sfida iniziata'); App.refresh(); } }, 'Inizia la sfida'));
+  } else if (!c.ended) {
+    sec.append(
+      h('div', { class: 'challenge' }, h('b', { class: 'num-xl' }, c.days), h('span', null, `${c.days === 1 ? 'giorno' : 'giorni'} su ${c.goal}`)),
+      h('div', { class: 'bar', style: 'width:100%' }, h('i', { style: `width:${Math.min(100, Math.round(100 * c.days / c.goal))}%` })),
+      h('p', { class: 'muted prose' }, c.done ? 'Obiettivo raggiunto. Quando vieni, registra la sessione con l\'intensità: ti mostro il confronto con prima.' : `Ancora ${c.goal - c.days} ${c.goal - c.days === 1 ? 'giorno' : 'giorni'}. Se vieni prima, la sfida si chiude da sola alla prossima sessione registrata.`),
+      h('button', { class: 'btn ghost small', style: 'justify-self:start', onclick: async () => { if (await confirmSheet('Abbandonare la sfida?', 'Non finisce nello storico.', 'Abbandona', { danger: true })) { await V.saveSettings({ challenge: null }); App.refresh(); } } }, 'Abbandona'));
+  } else {
+    const d = c.after != null && c.avgBefore != null ? Math.round((c.after - c.avgBefore) * 10) / 10 : null;
+    sec.append(
+      h('p', { class: 'prose' }, c.success ? `Sfida completata: ${c.days} giorni su ${c.goal}.` : `Sfida chiusa al giorno ${c.days} su ${c.goal}.`),
+      h('div', { class: 'stats' },
+        h('div', { class: 'stat' }, h('b', null, c.avgBefore != null ? fmtNum(c.avgBefore) : '–'), h('span', null, 'orgasmo medio prima')),
+        h('div', { class: 'stat' }, h('b', null, c.after ?? '–'), h('span', null, 'primo orgasmo dopo')),
+        h('div', { class: 'stat' }, h('b', null, d == null ? '–' : (d > 0 ? '+' : '') + fmtNum(d)), h('span', null, 'differenza'))),
+      h('button', { class: 'btn primary', style: 'justify-self:start', onclick: async () => {
+        await V.saveSettings({ challenge: null, challengeLog: [...log, { goalDays: c.goal, days: c.days, success: c.success, before: c.avgBefore, after: c.after, closedAt: new Date().toISOString() }] });
+        toast('Salvata nello storico'); App.refresh();
+      } }, 'Salva nello storico'));
+  }
+  if (log.length) sec.append(h('div', { class: 'list' }, [...log].reverse().slice(0, 10).map(x => h('div', { class: 'item', style: 'cursor:default' },
+    h('div', null, `${x.days} giorni su ${x.goalDays}`, h('div', { class: 'meta' }, [fmtDayLong(x.closedAt), x.before != null && x.after != null ? `prima ${fmtNum(x.before)}, dopo ${x.after}` : null].filter(Boolean).join(', '))),
+    h('span', { class: `tag ${x.success ? 'good' : 'bad'}` }, x.success ? 'completata' : 'interrotta')))));
+  return sec;
 }
 
 // ---------- Salute ----------

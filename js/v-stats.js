@@ -1,6 +1,7 @@
 import { h, clear, addDays, startOfWeek, fmtDay, fmtMonth, round1, fmtNum } from './util.js';
-import { kcal, timeAnalysis, restAnalysis, armStats, longestStreak } from './algo.js';
-import { heatmap, bars, line } from './charts.js';
+import { kcal, timeAnalysis, restAnalysis, armStats, longestStreak, bestFactors, MIN_CASES } from './algo.js';
+import { TECHNIQUES } from './techniques.js';
+import { heatmap, bars, line, ranking } from './charts.js';
 import { seg, STIMULI, LEGACY_STIMULI } from './v-log.js';
 import { toyStats, libraryStats } from './v-collections.js';
 import { dayKey } from './util.js';
@@ -57,6 +58,14 @@ export function renderStats(main, App) {
         h('div', { class: 'stat' }, h('b', null, avg(s => s.durationMin)), h('span', null, 'minuti in media')),
         h('div', { class: 'stat' }, h('b', null, ctx.weight ? totKcal : '–'), h('span', null, ctx.weight ? 'kcal bruciate' : 'kcal: manca il peso')),
         h('div', { class: 'stat' }, h('b', null, longestStreak(ctx.sessions.map(s => dayKey(s.date)))), h('span', null, 'giorni di fila, record'))),
+
+      (() => {
+        const rows = bestFactors({ ...ctx, sessions: xs }, { techs: TECHNIQUES });
+        return h('section', { class: 'stack' }, h('h2', null, 'Cosa ti porta agli orgasmi migliori'),
+          h('p', { class: 'small muted prose' }, `Intensità media con ogni fattore meno quella senza, nel periodo scelto. Compare solo con almeno ${MIN_CASES} sessioni con e ${MIN_CASES} senza. È un confronto, non una prova di causa.`),
+          rows.length ? ranking(rows.slice(0, 8).concat(rows.length > 8 ? rows.slice(-Math.min(4, rows.length - 8)) : []))
+            : h('div', { class: 'empty' }, 'Servono più sessioni con l\'intensità segnata per confrontare i fattori.'));
+      })(),
 
       h('section', { class: 'stack' }, h('h2', null, 'Calendario'), heatmap(ctx.sessions)),
 

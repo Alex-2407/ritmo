@@ -1,5 +1,5 @@
 import { h, dayKey, startOfWeek } from './util.js';
-import { suggestPair, weeklyInsights, healthDue, kcal, TROPHIES, kegelLevel, protocolById } from './algo.js';
+import { suggestPair, weeklyInsights, healthDue, kcal, TROPHIES, kegelLevel, protocolById, challengeState } from './algo.js';
 import { techById, suggestableTechIds } from './techniques.js';
 import { openSessionForm } from './v-log.js';
 import { runGuided, runKegel } from './v-guide.js';
@@ -45,6 +45,9 @@ export function renderToday(main, App) {
             checkedIn ? tick.cloneNode(true) : '', () => openCheckin(App), checkedIn ? 'done' : ''),
           row('Kegel', kegelDone ? 'Fatto oggi' : `Livello ${kl.lvl}, circa 5 minuti`, kegelDone ? tick.cloneNode(true) : `liv. ${kl.lvl}`,
             () => runKegel(App, kl), kegelDone ? 'done' : ''),
+          ...(() => { const c = challengeState(ctx); if (!c.active) return [];
+            return [row(App.say('Astinenza', 'Sfida'), c.ended ? 'Finita: guarda il confronto' : c.done ? 'Obiettivo raggiunto' : `Giorno ${c.days} di ${c.goal}`,
+              `${Math.min(c.days, c.goal)}/${c.goal}`, () => App.go('altro/benessere'), 'challenge-row')]; })(),
           ...toysToClean(ctx).map(t => row(`Pulisci: ${t.nome}`, 'Tocca quando l\'hai lavato', h('span', { class: 'check' }, icon('drop')), () => markClean(App, t.id), 'clean')),
           row('Idee', `${ctx.ideas.filter(i => i.status === 'da provare').length} da provare`, '', () => App.go('altro/idee'))))),
 

@@ -71,7 +71,11 @@ export function openSessionForm(App, existing, prefill = {}) {
   const protection = seg(PROTECTION.map(p => [p, p[0].toUpperCase() + p.slice(1)]), r.protection || 'preservativo');
   const notes = h('textarea', { placeholder: 'Cosa ti ha fatto venire forte, cosa cambiare la prossima volta' }, r.notes || '');
   const partnerBox = h('div', { class: 'stack', hidden: r.kind !== 'partner' }, field('Con chi', partner), field('Protezione', protection));
-  const intBox = h('div', { class: 'stack', hidden: r.orgasm === false }, field('Intensità dell\'orgasmo', intensity));
+  const recovery = seg([[null, '–'], ['breve', 'Meno di 1 ora'], ['medio', 'Qualche ora'], ['lungo', 'Un giorno o più']], r.recovery ?? null);
+  const quantity = seg([[null, '–'], ['poca', 'Poca'], ['normale', 'Normale'], ['tanta', 'Tanta']], r.quantity ?? null);
+  const intBox = h('div', { class: 'stack', hidden: r.orgasm === false }, field('Intensità dell\'orgasmo', intensity),
+    field('Quantità di sperma', quantity, 'Facoltativo, a occhio.'),
+    field('Tempo di recupero percepito', recovery, 'Facoltativo: dopo quanto torneresti ad avere voglia ed erezione piena.'));
   updKcal();
 
   const proto = r.protocolId ? protocolById(r.protocolId) : null;
@@ -85,6 +89,7 @@ export function openSessionForm(App, existing, prefill = {}) {
         edgeCycles: Number(cycles.value) || 0, stimuli: stim.get(), notes: notes.value.trim(), techniqueId: technique.value || null,
         partner: kind.get() === 'partner' ? partner.value.trim() : '', protection: kind.get() === 'partner' ? protection.get() : null,
         toyIds: toys.get(), libraryIds: content.get(), fantasyIds: fantasy.get(),
+        quantity: orgasm.get() ? quantity.get() : null, recovery: orgasm.get() ? recovery.get() : null,
       };
       await V.put('sessions', rec);
       // I contenuti collegati ora contano come usati (solo quelli aggiunti adesso, per non contare due volte).

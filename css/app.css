@@ -393,6 +393,10 @@ body.veiled #app, body.veiled .run, body.veiled .sheet-wrap { filter: blur(28px)
 .chips.sugg .chip { border-style: dashed; color: var(--muted); }
 .item .excerpt { color: var(--muted); font-size: .9rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
 .chips.sugg:empty { display: none; }
+.challenge { display: flex; align-items: baseline; gap: 12px; }
+.challenge b { font-size: 5rem; color: var(--red); }
+.challenge span { color: var(--muted); }
+.chart text.n { fill: var(--faint); }
 .rows > .clean strong { color: var(--warn); }
 .rows > .clean .side { color: var(--warn); }
 
@@ -423,7 +427,7 @@ select option { background: var(--s1); }
 .chart .grid { stroke: var(--line); stroke-width: 1; }
 .chart .hit { fill: transparent; cursor: crosshair; }
 .chart rect[data-tip]:not(.hit) { transition: opacity .15s; }
-.chart-wrap { position: relative; max-width: 680px; touch-action: pan-y; }
+.chart-wrap { position: relative; max-width: 560px; touch-action: pan-y; }
 .chart-wrap:hover rect[data-tip]:not(.hit):not(:hover) { opacity: .75; }
 .tip { position: absolute; pointer-events: none; z-index: 3; background: var(--ink); color: var(--bg); padding: 7px 10px; font-size: .84rem; font-weight: 600; white-space: nowrap; transform: translate(-50%, calc(-100% - 10px)); }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: .84rem; color: var(--muted); margin-top: 10px; align-items: center; }

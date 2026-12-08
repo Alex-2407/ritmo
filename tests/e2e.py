@@ -68,7 +68,7 @@ async () => {
     const g = i%3===0;
     await V.put('sessions',{id:'s'+i,kind:i%11===0?'partner':'solo',date:d.toISOString(),durationMin:10+(i*7)%40,pace:['calma','normale','intensa'][i%3],orgasm:i%13!==0,intensity:4+(i*5)%7,satisfaction:5+(i*3)%6,edgeCycles:g?(i%5):0,stimuli:['Mani','Lubrificante','Fantasia','Respirazione'].slice(0,1+i%4),notes:'',protocolId:g?protos[i%6]:undefined,techniqueId:g?techs[i%5]:undefined,partner:''});
   }
-  for (let i=0;i<24;i++){ const k=key(day(i)); await V.put('checkins',{id:k,day:k,desire:Math.max(1,Math.min(10,Math.round(2+(5.5+(i%5)*0.5-5)*2+Math.random()*2-(i%2)))),energy:4+(i%6),mood:5+(i%4),stress:2+(i*3)%7,sleep:5.5+(i%5)*0.5,training:['pesi','riposo','cardio'][i%3],diet:i%2?'deficit':'mantenimento',alcohol:i%9===0,notes:''}); }
+  for (let i=0;i<24;i++){ const k=key(day(i)); await V.put('checkins',{id:k,day:k,desire:Math.max(1,Math.min(10,Math.round(2+(5.5+(i%5)*0.5-5)*2+Math.random()*2-(i%2)))),energy:4+(i%6),mood:5+(i%4),stress:2+(i*3)%7,sleep:5.5+(i%5)*0.5,training:['pesi','riposo','cardio'][i%3],diet:i%2?'deficit':'mantenimento',alcohol:i%9===0,morningErection:['si','parziale','si','no'][i%4],notes:''}); }
   for (let i=0;i<9;i++) await V.put('kegel',{id:'k'+i,date:day(i).toISOString(),level:1,durationSec:200});
   await V.put('health',{id:'h1',type:'test',title:'Pannello IST completo',date:key(day(340)),result:'negativo',everyMonths:12,notes:''});
   await V.put('health',{id:'h2',type:'scadenza',title:'Preservativi',date:key(day(-20)),notes:''});
@@ -126,6 +126,40 @@ async () => {
 }
 """
 
+UNIT_STATS = r"""
+async () => {
+  const A = await import('./js/algo.js'), T = await import('./js/techniques.js');
+  const out = [], ok = (n, c, i='') => out.push([n, !!c, String(i)]);
+  const d = n => { const x = new Date(); x.setDate(x.getDate() - n); x.setHours(21); return x.toISOString(); };
+  const S = [];
+  for (let i = 0; i < 6; i++) S.push({ date: d(i * 2), intensity: 9, techniqueId: 'squeeze', orgasm: true });
+  for (let i = 0; i < 10; i++) S.push({ date: d(i * 2 + 1), intensity: 6, orgasm: true });
+  for (let i = 0; i < 4; i++) S.push({ date: d(30 + i), intensity: 10, techniqueId: 'dita', orgasm: true });
+  const ctx = { sessions: S, checkins: [], toys: [], library: [], settings: {} };
+  const rows = A.bestFactors(ctx, { techs: T.TECHNIQUES });
+  const sq = rows.find(r => r.label === 'Squeeze');
+  ok('classifica: differenza con e senza', sq && sq.n === 6 && sq.with === 9 && Math.abs(sq.diff - (9 - 100/14)) < 0.06, sq && `${sq.diff} su ${sq.n}`);
+  ok('classifica: niente sotto i 5 casi', !rows.some(r => r.label === 'Solo dita') && rows.every(r => r.n >= 5 && r.nWithout >= 5));
+  // sfida: iniziata 8 giorni fa, obiettivo 7, ultimo orgasmo 9 giorni fa
+  const C = [{ date: d(9), intensity: 6, orgasm: true }, { date: d(12), intensity: 7, orgasm: true }];
+  let st = A.challengeState({ sessions: C, settings: { challenge: { goalDays: 7, startedAt: d(8) } } });
+  ok('sfida in corso: obiettivo raggiunto', st.active && !st.ended && st.done && st.days === 8, JSON.stringify(st));
+  C.push({ date: new Date(Date.now() - 60000).toISOString(), intensity: 10, orgasm: true });
+  st = A.challengeState({ sessions: C, settings: { challenge: { goalDays: 7, startedAt: d(8) } } });
+  ok('sfida finita: confronto prima e dopo', st.ended && st.success && st.after === 10 && st.avgBefore === 6.5, JSON.stringify(st));
+  const t0 = Date.now(), m0 = new Date(t0); m0.setSeconds(0, 0);
+  const same = [{ date: m0.toISOString(), intensity: 8, orgasm: true, updatedAt: t0 - 1000 }];
+  ok('sfida: sessione salvata prima dell\'inizio, stesso minuto, non la chiude', !A.challengeState({ sessions: same, settings: { challenge: { goalDays: 7, startedAt: new Date(t0).toISOString() } } }, new Date(t0 + 1000)).ended);
+  ok('sfida: sessione salvata dopo l\'inizio, stesso minuto, la chiude', A.challengeState({ sessions: [{ ...same[0], updatedAt: t0 + 500 }], settings: { challenge: { goalDays: 7, startedAt: new Date(t0).toISOString() } } }, new Date(t0 + 1000)).ended);
+  ok('sfida disattivata di default', !A.challengeState({ sessions: C, settings: {} }).active);
+  const K = Array.from({ length: 12 }, (_, i) => { const x = new Date(); x.setDate(x.getDate() - i); const k = x.toISOString().slice(0, 10); return { day: k, morningErection: 'no' }; });
+  ok('erezione al mattino: allarme dopo settimane senza', A.morningTrend(K).absent && !A.morningTrend(K.map((k, i) => ({ ...k, morningErection: i === 3 ? 'si' : 'no' }))).absent);
+  const ids = A.TROPHIES.map(t => t.id);
+  ok('trofei nuovi', ['tecnica1','tecniche5','tecniche-base','toy1','toy10','lib5','lib10','fant1','fant-provata','sfida1','sfida14','mattino14'].every(x => ids.includes(x)) && new Set(ids).size === ids.length);
+  return out;
+}
+"""
+
 async def main():
     async with async_playwright() as pw:
         br=await pw.chromium.launch()
@@ -138,9 +172,9 @@ async def main():
         await p.click('text=Crea archivio cifrato'); await p.wait_for_selector('.quick', timeout=15000)
         await p.screenshot(path=SHOTS+'02-today-empty.png')
         # manual entry
-        await p.click('.quick button:has-text("Registra")'); await p.wait_for_selector('.sheet'); await p.wait_for_timeout(450)
+        await p.click('.quick button:has-text("Registra")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet'); await p.wait_for_timeout(450)
         await p.screenshot(path=SHOTS+'03-form.png', full_page=True)
-        await p.click('.sheet button:has-text("Salva sessione")'); await p.wait_for_timeout(500)
+        await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva sessione")'); await p.wait_for_timeout(500)
         print('after manual:', await p.evaluate("(async()=> (await import('./js/vault.js')).list('sessions').length)()"))
         print('seeded:', await p.evaluate(SEED))
         await p.evaluate("location.hash='#/oggi'"); await p.wait_for_timeout(300)
@@ -174,8 +208,8 @@ async def main():
             if c==0: await p.wait_for_timeout(700); await p.screenshot(path=SHOTS+'17-run-pausa.png')
             await p.click('.lv-pad button[data-v="4"]'); await p.wait_for_timeout(150)
         await p.wait_for_timeout(600); await p.screenshot(path=SHOTS+'18-run-finale.png')
-        await p.click('.run >> text=Fatto'); await p.wait_for_selector('.sheet')
-        await p.click('.sheet button:has-text("Salva sessione")'); await p.wait_for_timeout(400)
+        await p.click('.run >> text=Fatto'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet')
+        await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva sessione")'); await p.wait_for_timeout(400)
         print('guided saved:', await p.evaluate("(async()=> (await import('./js/vault.js')).list('sessions').filter(s=>s.edgeCycles&&s.protocolId).slice(-1).length)()"))
         # kegel
         await p.click('.quick button:has-text("Kegel")'); await p.wait_for_timeout(1300)
@@ -183,41 +217,41 @@ async def main():
         # ---- fase 2: tecniche e coppie protocollo × tecnica ----
         for name, ok, info in await p.evaluate(UNIT_ALGO): check(name, ok, info)
         await p.evaluate("location.hash='#/guida'"); await p.wait_for_timeout(400)
-        await p.click('.proto >> nth=0'); await p.wait_for_selector('.sheet'); await p.wait_for_timeout(400)
+        await p.click('.proto >> nth=0'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet'); await p.wait_for_timeout(400)
         await p.screenshot(path=SHOTS+'22-scelta-tecnica.png')
-        await p.click('.sheet .item:has-text("Squeeze")'); await p.wait_for_selector('.run')
+        await p.click('.sheet-wrap:not(.out) .sheet .item:has-text("Squeeze")'); await p.wait_for_selector('.run')
         check('sessione guidata mostra la tecnica', 'squeeze' in (await p.inner_text('.run-top')).lower())
         await p.click('.run >> text=Inizia il riscaldamento'); await p.click('.run >> text=Sono già duro, salta il resto')
         await p.click('.lv-pad button[data-v="7"]'); await p.wait_for_timeout(300)
         check('cue della tecnica in salita', 'glande' in (await p.inner_text('.run-center')).lower())
-        await p.click('.run .link:has-text("Passi")'); await p.wait_for_selector('.sheet .steps'); await p.wait_for_timeout(400)
+        await p.click('.run .link:has-text("Passi")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet .steps'); await p.wait_for_timeout(400)
         await p.screenshot(path=SHOTS+'23-passi-in-sessione.png'); await p.keyboard.press('Escape'); await p.wait_for_timeout(300)
-        await p.click('.run .link:has-text("Vai al finale")'); await p.click('.run >> text=Fatto'); await p.wait_for_selector('.sheet select')
-        check('form precompilato con la tecnica', await p.eval_on_selector('.sheet select', 'e=>e.value') == 'squeeze')
-        await p.click('.sheet button:has-text("Salva sessione")'); await p.wait_for_timeout(500)
+        await p.click('.run .link:has-text("Vai al finale")'); await p.click('.run >> text=Fatto'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet select')
+        check('form precompilato con la tecnica', await p.eval_on_selector('.sheet-wrap:not(.out) .sheet select', 'e=>e.value') == 'squeeze')
+        await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva sessione")'); await p.wait_for_timeout(500)
         last = await vault(p, "V.list('sessions').sort((a,b)=>b.updatedAt-a.updatedAt)[0]")
         check('sessione salvata con tecnica', last.get('techniqueId')=='squeeze' and bool(last.get('protocolId')), str(last.get('techniqueId')))
         await p.evaluate("location.hash='#/guida/tecniche'"); await p.wait_for_timeout(400)
         check('catalogo tecniche', await p.evaluate("document.querySelectorAll('main .item').length") >= 17)
-        await p.click('main .item:has-text("prostata")'); await p.wait_for_selector('.sheet .safety'); await p.wait_for_timeout(400)
+        await p.click('main .item:has-text("prostata")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet .safety'); await p.wait_for_timeout(400)
         await p.screenshot(path=SHOTS+'24-scheda-prostata.png', full_page=True)
-        check('scheda prostata con regole di sicurezza', 'unghie' in (await p.inner_text('.sheet .safety')).lower())
+        check('scheda prostata con regole di sicurezza', 'unghie' in (await p.inner_text('.sheet-wrap:not(.out) .sheet .safety')).lower())
         await p.keyboard.press('Escape'); await p.wait_for_timeout(300)
         await p.click('main .chip:has-text("Toy")'); await p.wait_for_timeout(200)
         # ---- fase 3: libreria (URL sicuri), toy, pulizia ----
         for name, ok, info in await p.evaluate(UNIT_URL): check(name, ok, info)
         ext=[]; p.on('request', lambda r: ext.append(r.url) if 'example.com' in r.url or 'evil' in r.url else None)
         await p.evaluate("location.hash='#/altro/libreria'"); await p.wait_for_timeout(400)
-        await p.click('text=Aggiungi contenuto'); await p.wait_for_selector('.sheet input[type=url]')
-        await p.fill('.sheet input[type=text]', 'Prova XSS'); await p.fill('.sheet input[type=url]', 'javascript:alert(1)')
-        await p.click('.sheet button:has-text("Salva")'); await p.wait_for_timeout(300)
-        check('URL javascript: rifiutato nel form', 'rifiutato' in (await p.inner_text('.sheet .err')) and not await vault(p, "V.list('library').some(x=>x.titolo==='Prova XSS')"))
-        await p.fill('.sheet input[type=url]', 'https://example.com/nuovo?x=1')
-        await p.fill('.sheet .tag-input input', 'pov'); await p.wait_for_timeout(100)
-        check('autocompletamento dei tag esistenti', await p.evaluate("[...document.querySelectorAll('.sheet .sugg .chip')].some(c=>c.textContent.includes('pov'))"))
-        await p.keyboard.press('Enter'); await p.fill('.sheet .tag-input input', 'nuovo tag'); await p.keyboard.press('Enter')
+        await p.click('text=Aggiungi contenuto'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet input[type=url]')
+        await p.fill('.sheet-wrap:not(.out) .sheet input[type=text]', 'Prova XSS'); await p.fill('.sheet-wrap:not(.out) .sheet input[type=url]', 'javascript:alert(1)')
+        await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva")'); await p.wait_for_timeout(300)
+        check('URL javascript: rifiutato nel form', 'rifiutato' in (await p.inner_text('.sheet-wrap:not(.out) .sheet .err')) and not await vault(p, "V.list('library').some(x=>x.titolo==='Prova XSS')"))
+        await p.fill('.sheet-wrap:not(.out) .sheet input[type=url]', 'https://example.com/nuovo?x=1')
+        await p.fill('.sheet-wrap:not(.out) .sheet .tag-input input', 'pov'); await p.wait_for_timeout(100)
+        check('autocompletamento dei tag esistenti', await p.evaluate("[...document.querySelectorAll('.sheet-wrap:not(.out) .sheet .sugg .chip')].some(c=>c.textContent.includes('pov'))"))
+        await p.keyboard.press('Enter'); await p.fill('.sheet-wrap:not(.out) .sheet .tag-input input', 'nuovo tag'); await p.keyboard.press('Enter')
         await p.screenshot(path=SHOTS+'25-libreria-form.png')
-        await p.click('.sheet button:has-text("Salva")'); await p.wait_for_timeout(500)
+        await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva")'); await p.wait_for_timeout(500)
         rec = await vault(p, "V.list('library').find(x=>x.titolo==='Prova XSS')")
         check('contenuto valido salvato con tag', rec and rec['url']=='https://example.com/nuovo?x=1' and rec['tag']==['pov','nuovo tag'], str(rec and rec.get('tag')))
         # un record "avvelenato" arrivato dalla sync non deve diventare un link
@@ -231,24 +265,24 @@ async def main():
         await p.screenshot(path=SHOTS+'26-libreria.png', full_page=True)
         # toy: nuovo, poi una sessione che lo usa, poi la pulizia
         await p.evaluate("location.hash='#/altro/toy'"); await p.wait_for_timeout(400)
-        await p.click('text=Aggiungi toy'); await p.wait_for_selector('.sheet')
-        await p.fill('.sheet input[type=text]', 'Toy di prova'); await p.fill('.sheet input[type=number]', '40')
-        await p.click('.sheet button:has-text("Salva")'); await p.wait_for_timeout(400)
+        await p.click('text=Aggiungi toy'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet')
+        await p.fill('.sheet-wrap:not(.out) .sheet input[type=text]', 'Toy di prova'); await p.fill('.sheet-wrap:not(.out) .sheet input[type=number]', '40')
+        await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva")'); await p.wait_for_timeout(400)
         await p.evaluate("location.hash='#/oggi'"); await p.wait_for_timeout(400)
-        await p.click('.quick button:has-text("Registra")'); await p.wait_for_selector('.sheet'); await p.wait_for_timeout(300)
-        check('form: niente chip Giocattolo nelle nuove voci', not await p.evaluate("[...document.querySelectorAll('.sheet .chip')].some(c=>c.textContent==='Giocattolo')"))
-        await p.click('.sheet .chip:has-text("Toy di prova")'); await p.click('.sheet .chip:has-text("Audio guidato")')
+        await p.click('.quick button:has-text("Registra")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet'); await p.wait_for_timeout(300)
+        check('form: niente chip Giocattolo nelle nuove voci', not await p.evaluate("[...document.querySelectorAll('.sheet-wrap:not(.out) .sheet .chip')].some(c=>c.textContent==='Giocattolo')"))
+        await p.click('.sheet-wrap:not(.out) .sheet .chip:has-text("Toy di prova")'); await p.click('.sheet-wrap:not(.out) .sheet .chip:has-text("Audio guidato")')
         usi0 = await vault(p, "V.getRec('library','l1').usi")
-        await p.click('.sheet button:has-text("Salva sessione")'); await p.wait_for_timeout(500)
+        await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva sessione")'); await p.wait_for_timeout(500)
         check('contenuto collegato conta come usato', await vault(p, "V.getRec('library','l1').usi") == usi0 + 1)
         check('promemoria di pulizia in Oggi', 'Pulisci: Toy di prova' in await p.inner_text('.quick'))
         await p.screenshot(path=SHOTS+'27-oggi-pulizia.png')
         await p.click('.quick button:has-text("Pulisci: Toy di prova")'); await p.wait_for_timeout(400)
         check('pulizia segnata', 'Pulisci: Toy di prova' not in await p.inner_text('.quick'))
         await p.evaluate("location.hash='#/diario'"); await p.wait_for_timeout(300)
-        await p.click("main .item >> nth=0"); await p.wait_for_selector('.sheet'); await p.wait_for_timeout(200)
+        await p.click("main .item >> nth=0"); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet'); await p.wait_for_timeout(200)
         await p.keyboard.press('Escape'); await p.wait_for_timeout(250)
-        legacy = await p.evaluate("(async()=>{ const A=(await import('./js/app.js')).App; const L=await import('./js/v-log.js'); L.openSessionForm(A, (await import('./js/vault.js')).getRec('sessions','s1')); await new Promise(r=>setTimeout(r,200)); const on=[...document.querySelectorAll('.sheet .chip[aria-pressed=true]')].map(c=>c.textContent); document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); return on; })()")
+        legacy = await p.evaluate("(async()=>{ const A=(await import('./js/app.js')).App; const L=await import('./js/v-log.js'); L.openSessionForm(A, (await import('./js/vault.js')).getRec('sessions','s1')); await new Promise(r=>setTimeout(r,200)); const on=[...document.querySelectorAll('.sheet-wrap:not(.out) .sheet .chip[aria-pressed=true]')].map(c=>c.textContent); document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); return on; })()")
         check('voce v1 con Giocattolo resta valida', 'Giocattolo' in legacy, ','.join(legacy))
         await p.evaluate("location.hash='#/statistiche'"); await p.wait_for_timeout(400)
         stats_txt = await p.inner_text('main')
@@ -256,26 +290,54 @@ async def main():
         check('nessuna richiesta di rete verso i siti della libreria', not ext, ', '.join(ext))
         # ---- fase 4: diario delle fantasie ----
         await p.evaluate("location.hash='#/altro/fantasie'"); await p.wait_for_timeout(400)
-        await p.click('text=Scrivi una fantasia'); await p.wait_for_selector('.sheet textarea')
-        await p.fill('.sheet input[type=text]', 'Fantasia di prova'); await p.fill('.sheet textarea', 'Testo ZEBRAMARKER scritto da me.')
-        await p.fill('.sheet .tag-input input', 'doccia'); await p.keyboard.press('Enter')
-        await p.click('.sheet .seg button:has-text("Solo fantasia")')
-        await p.click('.sheet button:has-text("Salva")'); await p.wait_for_timeout(500)
+        await p.click('text=Scrivi una fantasia'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet textarea')
+        await p.fill('.sheet-wrap:not(.out) .sheet input[type=text]', 'Fantasia di prova'); await p.fill('.sheet-wrap:not(.out) .sheet textarea', 'Testo ZEBRAMARKER scritto da me.')
+        await p.fill('.sheet-wrap:not(.out) .sheet .tag-input input', 'doccia'); await p.keyboard.press('Enter')
+        await p.click('.sheet-wrap:not(.out) .sheet .seg button:has-text("Solo fantasia")')
+        await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva")'); await p.wait_for_timeout(500)
         await p.fill('main input[type=search]', 'zebramarker'); await p.wait_for_timeout(200)
-        titles = await p.evaluate("[...document.querySelectorAll('main .item')].map(i=>i.innerText.split('\\n')[0])")
+        titles = await p.evaluate("[...document.querySelectorAll('main .item')].map(i=>i.querySelector('span').textContent)")
         check('ricerca nel testo delle fantasie', titles == ['Fantasia di prova'], ','.join(titles))
         await p.fill('main input[type=search]', ''); await p.click('main .chip:has-text("doccia")'); await p.wait_for_timeout(200)
         n_doccia = await p.evaluate("document.querySelectorAll('main .item').length")
         check('filtro per tag delle fantasie', n_doccia == 2, n_doccia)
         await p.screenshot(path=SHOTS+'28-fantasie.png', full_page=True)
         await p.evaluate("location.hash='#/oggi'"); await p.wait_for_timeout(300)
-        await p.click('.quick button:has-text("Registra")'); await p.wait_for_selector('.sheet'); await p.wait_for_timeout(300)
-        await p.click('.sheet .chip:has-text("Fantasia di prova")')
-        await p.click('.sheet button:has-text("Salva sessione")'); await p.wait_for_timeout(500)
+        await p.click('.quick button:has-text("Registra")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet'); await p.wait_for_timeout(300)
+        await p.click('.sheet-wrap:not(.out) .sheet .chip:has-text("Fantasia di prova")')
+        await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva sessione")'); await p.wait_for_timeout(500)
         fid = await vault(p, "V.list('fantasies').find(f=>f.titolo==='Fantasia di prova').id")
         check('sessione collegata a una fantasia', await vault(p, f"V.list('sessions').some(s=>s.fantasyIds?.includes('{fid}'))"))
         raw2=await p.evaluate("""new Promise(r=>{const q=indexedDB.open('ritmo');q.onsuccess=()=>{const t=q.result.transaction('kv').objectStore('kv').get('vault');t.onsuccess=()=>r(JSON.stringify(t.result))}})""")
         check('testo delle fantasie cifrato in IndexedDB', 'ZEBRAMARKER' not in raw2 and 'example.com' not in raw2)
+        # ---- fase 5: check-in, sessione, classifica, sfida, trofei ----
+        for name, ok, info in await p.evaluate(UNIT_STATS): check(name, ok, info)
+        await p.evaluate("location.hash='#/altro/benessere'"); await p.wait_for_timeout(400)
+        await p.click('text=Check-in di oggi'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet')
+        await p.click('.sheet-wrap:not(.out) .sheet .seg button:has-text("Parziale")'); await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva check-in")'); await p.wait_for_timeout(400)
+        check('check-in: erezione al mattino salvata', await vault(p, "V.list('checkins').some(c=>c.morningErection==='parziale' && c.updatedAt>Date.now()-5000)"))
+        check('benessere: andamento erezione al mattino', 'Erezione al mattino' in await p.inner_text('main') and await p.evaluate("!!document.querySelector('main .chart')"))
+        await p.click('main .seg button:has-text("7 giorni")'); await p.click('text=Inizia la sfida'); await p.wait_for_timeout(400)
+        check('sfida avviata', await vault(p, "V.settings().challenge?.goalDays === 7"))
+        await p.wait_for_timeout(3200); await p.screenshot(path=SHOTS+'29-benessere-sfida.png', full_page=True)
+        await p.evaluate("location.hash='#/oggi'"); await p.wait_for_timeout(400)
+        check('sfida visibile in Oggi', 'Astinenza' in await p.inner_text('.quick'))
+        await p.click('.quick button:has-text("Registra")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet'); await p.wait_for_timeout(300)
+        await p.click('.sheet-wrap:not(.out) .sheet .seg button:has-text("Tanta")'); await p.click('.sheet-wrap:not(.out) .sheet .seg button:has-text("Qualche ora")')
+        await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva sessione")'); await p.wait_for_timeout(500)
+        last = await vault(p, "V.list('sessions').sort((a,b)=>b.updatedAt-a.updatedAt)[0]")
+        check('sessione: quantità e recupero', last.get('quantity')=='tanta' and last.get('recovery')=='medio')
+        check('sfida chiusa dalla sessione', await vault(p, "(async()=>{const A=await import('./js/algo.js'); return A.challengeState(A.buildContext(V)).ended})()"))
+        await p.evaluate("location.hash='#/altro/benessere'"); await p.wait_for_timeout(400)
+        await p.click('text=Salva nello storico'); await p.wait_for_timeout(400)
+        check('sfida salvata nello storico', await vault(p, "(V.settings().challengeLog||[]).length===1 && !V.settings().challenge"))
+        await p.evaluate("location.hash='#/statistiche'"); await p.wait_for_timeout(400)
+        await p.click('main .seg button:has-text("Tutto")'); await p.wait_for_timeout(300)
+        check('classifica degli orgasmi migliori', 'Cosa ti porta agli orgasmi migliori' in await p.inner_text('main') and await p.evaluate("document.querySelectorAll('main svg[aria-label^=Differenza] text.n').length") >= 3)
+        check('classifica: nessuna riga sotto 5 casi', await p.evaluate("[...document.querySelectorAll('main svg[aria-label^=Differenza] text.n')].every(t=>Number(t.textContent)>=5)"))
+        await p.wait_for_timeout(3200); await p.evaluate("document.querySelector('main svg[aria-label^=Differenza]').scrollIntoView({block:'center'})"); await p.screenshot(path=SHOTS+'30-classifica.png')
+        got = await vault(p, "V.list('trophies').map(t=>t.id)")
+        check('trofei nuovi sbloccati', all(t in got for t in ['tecnica1','toy1','lib5','fant1']), ','.join(t for t in got if t in ['tecnica1','toy1','lib5','fant1','sfida1']))
         await p.evaluate("location.hash='#/guida/tecniche'"); await p.wait_for_timeout(300)
         await p.click('main .chip:has-text("Toy")'); await p.wait_for_timeout(200)
         check('filtro per categoria', await p.evaluate("[...document.querySelectorAll('main .item')].length") == 3)
@@ -316,7 +378,7 @@ async def main():
         sync=asyncio.create_task(q.evaluate("(async()=>{ await (await import('./js/app.js')).App.syncNow() })()"))
         await q.wait_for_selector('text=Passphrase richiesta', timeout=15000)
         await q.screenshot(path=SHOTS+'20-askpass.png')
-        await q.fill('.sheet input[type=password]',NEW); await q.click('.sheet button:has-text("Continua")')
+        await q.fill('.sheet-wrap:not(.out) .sheet input[type=password]',NEW); await q.click('.sheet-wrap:not(.out) .sheet button:has-text("Continua")')
         await sync; await q.wait_for_timeout(3000)
         await q.click('button[aria-label=Blocca]'); await q.wait_for_selector('text=Sblocca')
         await q.fill('input[type=password]',NEW); await q.click('button:has-text("Sblocca")')

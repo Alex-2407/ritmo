@@ -1,6 +1,7 @@
 // Algoritmi: protocolli guidati con apprendimento (Thompson sampling), pausa ideale,
 // correlazioni, calorie, livelli Kegel, trofei e riepilogo settimanale.
 import { dayKey, parseDay, daysBetween, addDays, startOfWeek, round1, fmtNum } from './util.js';
+import { TECHNIQUES } from './techniques.js';
 
 // ---------- Protocolli della sessione guidata ----------
 export const PROTOCOLS = [
@@ -248,6 +249,78 @@ export function buildContext(V) {
   };
 }
 
+// ---------- Cosa ti porta agli orgasmi migliori ----------
+// Per ogni fattore sì/no confronta l'intensità media delle sessioni con il fattore e senza, nella stessa
+// popolazione (es. il sonno solo dove c'è il check-in di quel giorno). Sotto MIN_CASES casi per lato: niente.
+export const MIN_CASES = 5;
+export function bestFactors(ctx, { techs = [], toys = ctx.toys || [], library = ctx.library || [] } = {}) {
+  const base = withGaps(ctx.sessions).filter(s => s.intensity);
+  const byDay = Object.fromEntries(ctx.checkins.map(c => [c.day, c]));
+  const libTags = Object.fromEntries(library.map(x => [x.id, x.tag || []]));
+  const F = [];
+  const add = (group, label, test, pop = () => true) => F.push({ group, label, test, pop });
+  for (const p of PROTOCOLS) add('Protocollo', `Edging ${p.name.toLowerCase()}`, s => s.protocolId === p.id);
+  for (const t of techs) add('Tecnica', t.nome, s => s.techniqueId === t.id);
+  for (const t of toys) add('Toy', t.nome, s => !!s.toyIds?.includes(t.id));
+  for (const tag of [...new Set(library.flatMap(x => x.tag || []))]) add('Contenuto', `#${tag}`, s => !!s.libraryIds?.some(id => libTags[id]?.includes(tag)));
+  for (const b of GAP_BUCKETS) add('Pausa', `Pausa: ${b.label}`, s => b.test(s.gap), s => s.gap != null);
+  for (const b of TIME_BUCKETS) add('Orario', b.label, s => b.test(new Date(s.date).getHours()));
+  add('Sonno', 'Almeno 7 ore di sonno la notte prima', s => byDay[dayKey(s.date)].sleep >= 7, s => byDay[dayKey(s.date)]?.sleep != null);
+  add('Allenamento', 'Allenamento quel giorno', s => byDay[dayKey(s.date)].training !== 'riposo', s => !!byDay[dayKey(s.date)]?.training);
+  add('Allenamento', 'Pesi quel giorno', s => ['pesi', 'entrambi'].includes(byDay[dayKey(s.date)].training), s => !!byDay[dayKey(s.date)]?.training);
+  const mean = xs => xs.reduce((a, b) => a + b, 0) / xs.length;
+  return F.map(f => {
+    const pop = base.filter(f.pop);
+    const yes = pop.filter(f.test).map(s => s.intensity), no = pop.filter(s => !f.test(s)).map(s => s.intensity);
+    if (yes.length < MIN_CASES || no.length < MIN_CASES) return null;
+    const a = mean(yes), b = mean(no);
+    return { group: f.group, label: f.label, with: round1(a), without: round1(b), diff: Math.round((a - b) * 10) / 10, n: yes.length, nWithout: no.length };
+  }).filter(Boolean).sort((x, y) => y.diff - x.diff);
+}
+
+// ---------- Erezione al mattino ----------
+const MORNING = { si: 1, parziale: 0.5, no: 0 };
+export function morningTrend(checkins, weeks = 8) {
+  const w0 = startOfWeek(new Date());
+  const rows = Array.from({ length: weeks }, (_, i) => {
+    const a = addDays(w0, -7 * (weeks - 1 - i)), b = addDays(a, 7);
+    const xs = checkins.filter(c => c.morningErection && parseDay(c.day) >= a && parseDay(c.day) < b).map(c => MORNING[c.morningErection]);
+    return { a, n: xs.length, pct: xs.length ? Math.round(100 * xs.reduce((s, x) => s + x, 0) / xs.length) : null };
+  });
+  // Allarme: almeno 10 risposte nelle ultime 3 settimane e nessuna erezione piena.
+  const since = addDays(new Date(), -21);
+  const recent = checkins.filter(c => c.morningErection && parseDay(c.day) >= since);
+  const absent = recent.length >= 10 && !recent.some(c => c.morningErection === 'si');
+  return { rows, absent, answered: checkins.filter(c => c.morningErection).length };
+}
+
+// ---------- Sfida di astinenza ----------
+// settings.challenge = { goalDays, startedAt } quando è attiva; settings.challengeLog = sfide chiuse.
+const orgasms = sessions => sessions.filter(s => s.orgasm !== false).sort((a, b) => new Date(a.date) - new Date(b.date));
+export function challengeState(ctx, now = new Date()) {
+  const ch = ctx.settings.challenge;
+  const ors = orgasms(ctx.sessions);
+  let record = 0;
+  for (let i = 1; i < ors.length; i++) record = Math.max(record, daysBetween(ors[i - 1].date, ors[i].date));
+  const last = ors.at(-1);
+  const current = last ? daysBetween(last.date, now) : null;
+  if (!ch) return { active: false, record: Math.max(record, current || 0), current };
+  // Il form salva l'orario al minuto: una sessione dello stesso minuto dell'inizio chiude la sfida solo se è
+  // stata salvata dopo l'inizio. Una data futura non la chiude.
+  const exact = new Date(ch.startedAt), start = new Date(exact); start.setSeconds(0, 0);
+  const isAfter = s => { const d = new Date(s.date); return d <= now && (d > exact || (d >= start && (s.updatedAt || 0) > +exact)); };
+  const after = ors.find(isAfter);
+  const before = ors.filter(s => !isAfter(s) && new Date(s.date) <= now && s.intensity).slice(-10).map(s => s.intensity);
+  const avgBefore = before.length ? round1(before.reduce((a, b) => a + b, 0) / before.length) : null;
+  const sinceLast = last && new Date(last.date) < start ? daysBetween(last.date, now) : daysBetween(start, now);
+  if (!after) {
+    const days = daysBetween(start, now);
+    return { active: true, ended: false, goal: ch.goalDays, days, streak: Math.max(days, sinceLast), done: days >= ch.goalDays, record: Math.max(record, current || 0), avgBefore };
+  }
+  const days = daysBetween(start, after.date);
+  return { active: true, ended: true, goal: ch.goalDays, days, success: days >= ch.goalDays, after: after.intensity, avgBefore, record: Math.max(record, current || 0) };
+}
+
 // ---------- Salute: test e scadenze ----------
 export function healthDue(health, today = new Date()) {
   const out = [];
@@ -289,7 +362,27 @@ export const TROPHIES = [
   { id: 'preferito', name: 'Nuovo preferito', desc: 'Un\'idea provata diventa preferita', p: c => cnt(1)(c.ideas.filter(i => i.status === 'preferito').length) },
   { id: 'kcal1000', name: 'Mille calorie', desc: '1000 kcal stimate in totale', p: c => cnt(1000)(c.totalKcal) },
   { id: 'analista', name: 'Analista', desc: 'Dieci check-in: scopri cosa muove la tua voglia', p: c => cnt(MIN_CORR_N)(c.checkins.length) },
+  // v2: tecniche, toy, libreria, fantasie, sfide, salute
+  { id: 'tecnica1', name: 'Prima tecnica', desc: 'Usa una tecnica in una sessione', p: c => cnt(1)(techsUsed(c).size) },
+  { id: 'tecniche5', name: 'Repertorio', desc: 'Prova cinque tecniche diverse', p: c => cnt(5)(techsUsed(c).size) },
+  { id: 'tecniche-base', name: 'Le basi', desc: 'Prova tutte le tecniche di livello base', p: c => { const u = techsUsed(c); const b = BASE_TECHS(); return cnt(b.length)(b.filter(id => u.has(id)).length); } },
+  { id: 'toy1', name: 'Primo toy', desc: 'Aggiungi un toy all\'inventario', p: c => cnt(1)((c.toys || []).filter(t => t.attivo !== false).length) },
+  { id: 'toy10', name: 'Compagno fidato', desc: 'Usa lo stesso toy in dieci sessioni', p: c => cnt(10)(Math.max(0, ...(c.toys || []).map(t => c.sessions.filter(s => s.toyIds?.includes(t.id)).length))) },
+  { id: 'lib5', name: 'Archivio personale', desc: 'Cinque contenuti nella libreria', p: c => cnt(5)((c.library || []).length) },
+  { id: 'lib10', name: 'Collegato', desc: 'Collega un contenuto a dieci sessioni', p: c => cnt(10)(c.sessions.filter(s => s.libraryIds?.length).length) },
+  { id: 'fant1', name: 'Nero su bianco', desc: 'Scrivi la prima fantasia', p: c => cnt(1)((c.fantasies || []).length) },
+  { id: 'fant-provata', name: 'Dalla testa alla realtà', desc: 'Una fantasia provata con partner', p: c => cnt(1)((c.fantasies || []).filter(f => f.stato === 'provata con partner').length) },
+  { id: 'sfida1', name: 'Tenuta', desc: 'Completa una sfida di astinenza', p: c => cnt(1)(challengesWon(c).length) },
+  { id: 'sfida14', name: 'Due settimane', desc: 'Completa una sfida di almeno 14 giorni', p: c => cnt(1)(challengesWon(c).filter(x => x.goalDays >= 14).length) },
+  { id: 'mattino14', name: 'Segnale di salute', desc: 'Registra l\'erezione al mattino in 14 check-in', p: c => cnt(14)(c.checkins.filter(x => x.morningErection).length) },
 ];
+function techsUsed(c) { return new Set(c.sessions.map(s => s.techniqueId).filter(Boolean)); }
+const BASE_TECHS = () => TECHNIQUES.filter(t => t.livello === 'base' && t.guidata).map(t => t.id);
+function challengesWon(c) {
+  const log = (c.settings.challengeLog || []).filter(x => x.success);
+  const now = c.settings.challenge ? challengeState(c) : null;
+  return now && ((now.ended && now.success) || now.done) ? [...log, { goalDays: now.goal }] : log;
+}
 
 // Restituisce i trofei appena sbloccati (da salvare con la data).
 export function evaluateTrophies(ctx, unlocked) {

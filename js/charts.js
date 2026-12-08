@@ -134,4 +134,30 @@ export function diverging(rows) {
   return wrap;
 }
 
+// Classifica dei fattori: barra divergente sulla differenza di intensità (con – senza), numero di casi a destra.
+export function ranking(rows) {
+  const W = 340, rowH = 34, labelW = 150, nW = 34, H = rows.length * rowH + 6;
+  const max = Math.max(1, ...rows.map(r => Math.abs(r.diff)));
+  const cx = labelW + (W - labelW - nW) / 2, half = (W - labelW - nW) / 2 - 26;
+  const svg = s('svg', { class: 'chart', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Differenza di intensità con e senza ogni fattore' });
+  svg.append(s('line', { x1: cx, x2: cx, y1: 0, y2: H, stroke: 'var(--faint)', 'stroke-width': 1 }));
+  const cut = t => (t.length > 24 ? t.slice(0, 23) + '…' : t);
+  const f = x => (x > 0 ? '+' : '') + x.toFixed(1).replace('.', ',');
+  rows.forEach((r, i) => {
+    const yy = i * rowH + 6, w = Math.abs(r.diff) / max * half;
+    svg.append(s('text', { x: 0, y: yy + 16 }, cut(r.label)));
+    svg.append(s('rect', { x: r.diff >= 0 ? cx : cx - w, y: yy + 5, width: Math.max(2, w), height: 16, fill: r.diff >= 0 ? 'var(--div-pos)' : 'var(--div-neg)' }));
+    svg.append(s('text', { x: r.diff >= 0 ? cx + w + 5 : cx - w - 5, y: yy + 17, 'text-anchor': r.diff >= 0 ? 'start' : 'end' }, Math.abs(r.diff) < 0.05 ? '0' : f(r.diff)));
+    svg.append(s('text', { x: W, y: yy + 17, 'text-anchor': 'end', class: 'n' }, r.n));
+    svg.append(s('rect', { class: 'hit', x: 0, y: yy, width: W, height: rowH,
+      'data-tip': `${r.label}: con ${String(r.with).replace('.', ',')} su ${r.n}, senza ${String(r.without).replace('.', ',')} su ${r.nWithout}` }));
+  });
+  const wrap = withTip(svg);
+  wrap.append(h('div', { class: 'legend' },
+    h('span', null, h('i', { style: 'background:var(--div-pos)' }), 'orgasmi più intensi'),
+    h('span', null, h('i', { style: 'background:var(--div-neg)' }), 'meno intensi'),
+    h('span', null, 'a destra: sessioni con quel fattore')));
+  return wrap;
+}
+
 export { fmtDayLong };
