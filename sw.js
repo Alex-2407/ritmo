@@ -1,5 +1,5 @@
 // Cache dell'app per l'uso offline. I dati non passano mai da qui: stanno in IndexedDB, cifrati.
-const VERSION = 'ritmo-v1';
+const VERSION = 'ritmo-v2';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './css/app.css', './fonts/archivo.woff2',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
