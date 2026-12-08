@@ -1,7 +1,8 @@
 import { h, clear, addDays, startOfWeek, fmtDay, fmtMonth, round1, fmtNum } from './util.js';
 import { kcal, timeAnalysis, restAnalysis, armStats, longestStreak } from './algo.js';
 import { heatmap, bars, line } from './charts.js';
-import { seg, STIMULI } from './v-log.js';
+import { seg, STIMULI, LEGACY_STIMULI } from './v-log.js';
+import { toyStats, libraryStats } from './v-collections.js';
 import { dayKey } from './util.js';
 
 const RANGES = [['30', '30 giorni'], ['90', '90 giorni'], ['365', '12 mesi'], ['all', 'Tutto']];
@@ -79,10 +80,22 @@ export function renderStats(main, App) {
         table(['Momento', 'Sessioni', 'Orgasmo medio'], timeAnalysis(xs).map(r => [r.label, r.n, r.avg]))),
 
       h('section', { class: 'stack' }, h('h2', null, 'Cosa hai usato'),
-        table(['Elemento', 'Volte', 'Piacere medio'], STIMULI.map(st => {
+        table(['Elemento', 'Volte', 'Piacere medio'], [...STIMULI, ...LEGACY_STIMULI].map(st => {
           const w = xs.filter(s => s.stimuli?.includes(st));
           return [st, w.length, w.length ? round1(w.reduce((a, s) => a + (s.satisfaction || 0), 0) / w.length) : null];
         }).filter(r => r[1] > 0).sort((a, b) => (b[2] || 0) - (a[2] || 0)))),
+
+      ctx.toys.length ? h('section', { class: 'stack' }, h('h2', null, 'Toy'),
+        h('div', { class: 'scroll-x' }, table(['Toy', 'Usi', 'Orgasmo medio', '€ a uso'], toyStats(ctx).filter(t => t.attivo !== false || t.uses)
+          .sort((a, b) => (b.mean || 0) - (a.mean || 0)).map(t => [t.nome, t.uses, t.mean, t.perUse != null ? t.perUse.toFixed(2).replace('.', ',') : null])))) : null,
+
+      ctx.library.length ? (() => {
+        const L = libraryStats(ctx);
+        return h('section', { class: 'stack' }, h('h2', null, 'Contenuti'),
+          h('p', { class: 'small muted' }, 'Intensità media dell\'orgasmo nelle sessioni in cui li hai usati.'),
+          table(['Tag', 'Sessioni', 'Orgasmo medio'], L.tags.filter(t => t.n).sort((a, b) => (b.mean || 0) - (a.mean || 0)).map(t => [`#${t.tag}`, t.n, t.mean])),
+          table(['Contenuto', 'Sessioni', 'Orgasmo medio'], L.items.filter(t => t.n).sort((a, b) => (b.mean || 0) - (a.mean || 0)).slice(0, 15).map(t => [t.titolo, t.n, t.mean])));
+      })() : null,
     );
   };
   main.append(h('div', { class: 'stack' }, seg(RANGES, range, v => { range = v; draw(); }), body));

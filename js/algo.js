@@ -231,12 +231,15 @@ export function buildContext(V) {
   const kegel = V.list('kegel');
   const health = V.list('health');
   const ideas = V.list('ideas');
+  const library = V.list('library');
+  const fantasies = V.list('fantasies');
+  const toys = V.list('toys');
   const st = V.settings();
   const weight = st.weightKg;
   const totalKcal = sessions.reduce((a, s) => a + (kcal(s, weight) || 0), 0);
   const kegelDays = kegel.map(k => dayKey(k.date));
   return {
-    sessions, checkins, kegel, health, ideas, settings: st, weight, totalKcal,
+    sessions, checkins, kegel, health, ideas, library, fantasies, toys, settings: st, weight, totalKcal,
     guided: sessions.filter(s => s.protocolId),
     checkinStreak: dayStreak(checkins.map(c => c.day)),
     kegelStreak: dayStreak(kegelDays),

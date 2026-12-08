@@ -141,6 +141,48 @@ export function chips(options, selected = [], { multi = true, onChange } = {}) {
   return wrap;
 }
 
+// Accetta solo URL assoluti http: o https:. Restituisce l'URL normalizzato oppure null.
+// Mai javascript:, data:, blob:, file: o URL relativi. Va richiamata anche quando si disegna il link,
+// perché i dati possono arrivare da sync o backup e non solo dal form.
+export function safeUrl(raw) {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  if (!s || s.length > 2048 || /[\u0000-\u001f\u007f]/.test(s)) return null;
+  let u;
+  try { u = new URL(s); } catch { return null; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+  if (!u.hostname || u.username || u.password) return null;
+  return u.href;
+}
+
+// Campo tag: chip rimovibili + input con suggerimenti dai tag già usati. .get() restituisce l'elenco.
+export function tagInput(existing, selected = [], { placeholder = 'Aggiungi un tag' } = {}) {
+  const tags = [...new Set(selected.map(normTag).filter(Boolean))];
+  const pool = [...new Set(existing.map(normTag).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'it'));
+  const chosen = h('div', { class: 'chips' });
+  const sugg = h('div', { class: 'chips sugg' });
+  const input = h('input', { type: 'text', placeholder, autocapitalize: 'off', autocomplete: 'off', 'aria-label': placeholder, enterkeyhint: 'done' });
+  const add = t => { t = normTag(t); if (t && !tags.includes(t)) tags.push(t); input.value = ''; draw(); };
+  const draw = () => {
+    clear(chosen); clear(sugg);
+    for (const t of tags) chosen.append(h('button', { type: 'button', class: 'chip', 'aria-pressed': 'true', 'aria-label': `Rimuovi ${t}`, onclick: () => { tags.splice(tags.indexOf(t), 1); draw(); } }, t, ' ×'));
+    const q = normTag(input.value);
+    const list = pool.filter(t => !tags.includes(t) && (!q || t.includes(q))).slice(0, 8);
+    for (const t of list) sugg.append(h('button', { type: 'button', class: 'chip', onclick: () => { add(t); input.focus(); } }, '+ ', t));
+    if (q && !pool.includes(q) && !tags.includes(q)) sugg.append(h('button', { type: 'button', class: 'chip', onclick: () => { add(q); input.focus(); } }, `+ nuovo: ${q}`));
+  };
+  input.addEventListener('input', draw);
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); if (input.value.trim()) add(input.value); }
+    else if (e.key === 'Backspace' && !input.value && tags.length) { tags.pop(); draw(); }
+  });
+  const wrap = h('div', { class: 'stack tag-input', style: 'gap:8px' }, chosen, input, sugg);
+  wrap.get = () => { if (input.value.trim()) add(input.value); return [...tags]; };
+  draw();
+  return wrap;
+}
+export const normTag = t => String(t || '').trim().toLowerCase().replace(/^#/, '').replace(/\s+/g, ' ').slice(0, 40);
+
 // Interruttore sì/no con etichetta. Restituisce la label; .get() legge lo stato.
 export function toggle(label, checked, hint) {
   const input = h('input', { type: 'checkbox', role: 'switch', checked });

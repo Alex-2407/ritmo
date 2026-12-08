@@ -15,7 +15,7 @@ def check(name, ok, info=''):
     if not ok: fails.append(name)
 
 SCREENS=[('oggi','oggi'),('diario','diario'),('guida','guida'),('statistiche','stats'),('altro','altro'),('altro/benessere','benessere'),
-         ('altro/salute','salute'),('altro/idee','idee'),('altro/trofei','trofei'),('altro/sicurezza','impostazioni'),('guida/tecniche','tecniche')]
+         ('altro/salute','salute'),('altro/idee','idee'),('altro/trofei','trofei'),('altro/sicurezza','impostazioni'),('guida/tecniche','tecniche'),('altro/toy','toy'),('altro/libreria','libreria')]
 
 async def screens(p, suffix):
     for tab,fn in SCREENS:
@@ -73,6 +73,14 @@ async () => {
   await V.put('health',{id:'h1',type:'test',title:'Pannello IST completo',date:key(day(340)),result:'negativo',everyMonths:12,notes:''});
   await V.put('health',{id:'h2',type:'scadenza',title:'Preservativi',date:key(day(-20)),notes:''});
   await V.saveSettings({weightKg:84});
+  // fase 3: toy, libreria, una voce v1 con il chip "Giocattolo"
+  await V.put('toys',{id:'t1',nome:'Masturbatore TPE',tipo:'masturbatore',materiale:'TPE / TPR',prezzo:59.9,acquistato:key(day(200)),voto:8,note:'',pulitoIl:new Date().toISOString(),attivo:true,stato:'attivo'});
+  await V.put('toys',{id:'t2',nome:'Anello in silicone',tipo:'anello',materiale:'Silicone',prezzo:12,acquistato:key(day(90)),voto:6,note:'',pulitoIl:new Date().toISOString(),attivo:true,stato:'attivo'});
+  await V.put('toys',{id:'t3',nome:'Vibratore per prostata',tipo:'prostata',materiale:'Silicone',prezzo:89,attivo:false,stato:'da comprare',note:'con base svasata'});
+  const libs=[['Video lento, pov','video',['pov','lento']],['Audio guidato','audio',['voce','lento']],['Raccolta preferita','sito',['amatoriale']],['Clip coppia','video',['coppia','pov']]];
+  for (let j=0;j<libs.length;j++) await V.put('library',{id:'l'+j,titolo:libs[j][0],url:'https://example.com/'+j,tipo:libs[j][1],tag:libs[j][2],voto:6+j,note:'',preferito:j===0,usi:j*3,ultimoUso:null});
+  for (let i=0;i<70;i+=4){ const s=V.getRec('sessions','s'+i); await V.put('sessions',{...s,toyIds:i%8===0?['t1']:['t2'],libraryIds:['l'+(i%4)]}); }
+  const s1=V.getRec('sessions','s1'); await V.put('sessions',{...s1,stimuli:['Mani','Giocattolo']});
   return V.list('sessions').length;
 }
 """
@@ -95,6 +103,22 @@ async () => {
   ok('consigli: niente avanzate né toy che non hai', !T.suggestableTechIds([], []).some(id => ['prostata','rovinato','anello','senza-mani'].includes(id))
      && T.suggestableTechIds([], [{tipo:'anello'}]).includes('anello') && T.suggestableTechIds([{techniqueId:'prostata'}], []).includes('prostata'));
   ok('i dati della coppia dominano', e(g('classico','squeeze')) > 8.5, e(g('classico','squeeze')).toFixed(2));
+  return out;
+}
+"""
+
+UNIT_URL = r"""
+async () => {
+  const U = await import('./js/util.js'), V = await import('./js/vault.js');
+  const out = [], ok = (n, c, i='') => out.push([n, !!c, String(i)]);
+  const good = ['https://example.com/v?id=1', 'http://a.b/c', '  https://example.com/x  '];
+  const bad = ['javascript:alert(1)', ' JavaScript:alert(1)', 'java\tscript:alert(1)', 'data:text/html,<b>x</b>', 'vbscript:x', 'file:///etc/passwd',
+               'blob:https://example.com/1', '//evil.com/x', 'example.com', '/relativo', 'https://user:pw@example.com', 'https://', '', null, 'https://ex\u0000ample.com'];
+  ok('safeUrl accetta http e https', good.every(u => U.safeUrl(u)?.startsWith('http')), good.map(U.safeUrl).join(' | '));
+  const leaked = bad.filter(u => U.safeUrl(u) !== null);
+  ok('safeUrl rifiuta javascript:, data:, relativi e credenziali', !leaked.length, leaked.join(' | '));
+  const m = V.mergeData({ schema: 1, sessions: { a: { id: 'a', updatedAt: 1, stimuli: ['Giocattolo'] } }, settings: {} }, { schema: 1, sessions: {} });
+  ok('migrazione v1: schema 2 e collezioni nuove', m.schema === 2 && m.library && m.fantasies && m.toys && m.sessions.a.stimuli[0] === 'Giocattolo');
   return out;
 }
 """
@@ -176,6 +200,58 @@ async def main():
         await p.screenshot(path=SHOTS+'24-scheda-prostata.png', full_page=True)
         check('scheda prostata con regole di sicurezza', 'unghie' in (await p.inner_text('.sheet .safety')).lower())
         await p.keyboard.press('Escape'); await p.wait_for_timeout(300)
+        await p.click('main .chip:has-text("Toy")'); await p.wait_for_timeout(200)
+        # ---- fase 3: libreria (URL sicuri), toy, pulizia ----
+        for name, ok, info in await p.evaluate(UNIT_URL): check(name, ok, info)
+        ext=[]; p.on('request', lambda r: ext.append(r.url) if 'example.com' in r.url or 'evil' in r.url else None)
+        await p.evaluate("location.hash='#/altro/libreria'"); await p.wait_for_timeout(400)
+        await p.click('text=Aggiungi contenuto'); await p.wait_for_selector('.sheet input[type=url]')
+        await p.fill('.sheet input[type=text]', 'Prova XSS'); await p.fill('.sheet input[type=url]', 'javascript:alert(1)')
+        await p.click('.sheet button:has-text("Salva")'); await p.wait_for_timeout(300)
+        check('URL javascript: rifiutato nel form', 'rifiutato' in (await p.inner_text('.sheet .err')) and not await vault(p, "V.list('library').some(x=>x.titolo==='Prova XSS')"))
+        await p.fill('.sheet input[type=url]', 'https://example.com/nuovo?x=1')
+        await p.fill('.sheet .tag-input input', 'pov'); await p.wait_for_timeout(100)
+        check('autocompletamento dei tag esistenti', await p.evaluate("[...document.querySelectorAll('.sheet .sugg .chip')].some(c=>c.textContent.includes('pov'))"))
+        await p.keyboard.press('Enter'); await p.fill('.sheet .tag-input input', 'nuovo tag'); await p.keyboard.press('Enter')
+        await p.screenshot(path=SHOTS+'25-libreria-form.png')
+        await p.click('.sheet button:has-text("Salva")'); await p.wait_for_timeout(500)
+        rec = await vault(p, "V.list('library').find(x=>x.titolo==='Prova XSS')")
+        check('contenuto valido salvato con tag', rec and rec['url']=='https://example.com/nuovo?x=1' and rec['tag']==['pov','nuovo tag'], str(rec and rec.get('tag')))
+        # un record "avvelenato" arrivato dalla sync non deve diventare un link
+        await vault(p, "V.put('library',{id:'evil',titolo:'Avvelenato',url:'javascript:alert(1)',tipo:'sito',tag:[],usi:0})"); await refresh(p)
+        hrefs = await p.evaluate("[...document.querySelectorAll('a[href]')].map(a=>a.getAttribute('href'))")
+        check('nessun link non http nella pagina', all(h.startswith(('https://','http://','#/')) for h in hrefs), ', '.join(h for h in hrefs if not h.startswith(('https://','http://','#/'))))
+        check('link esterni con target _blank e rel noopener noreferrer', await p.evaluate("[...document.querySelectorAll('a[href^=http]')].every(a=>a.target==='_blank' && a.rel==='noopener noreferrer')"))
+        check('nessuna innerHTML nel codice dell\'app', await p.evaluate("""(async()=>{ const files=['app','util','v-today','v-log','v-guide','v-stats','v-more','v-collections','charts','icons','ring','techniques','algo'];
+            for (const f of files) { const t = await (await fetch('./js/'+f+'.js')).text(); if (/\\.(inner|outer)HTML\\s*[+]?=|insertAdjacentHTML\\s*\\(|document\\.write\\s*\\(|createContextualFragment|DOMParser/.test(t)) return false; } return true; })()"""))
+        await vault(p, "V.remove('library','evil')")
+        await p.screenshot(path=SHOTS+'26-libreria.png', full_page=True)
+        # toy: nuovo, poi una sessione che lo usa, poi la pulizia
+        await p.evaluate("location.hash='#/altro/toy'"); await p.wait_for_timeout(400)
+        await p.click('text=Aggiungi toy'); await p.wait_for_selector('.sheet')
+        await p.fill('.sheet input[type=text]', 'Toy di prova'); await p.fill('.sheet input[type=number]', '40')
+        await p.click('.sheet button:has-text("Salva")'); await p.wait_for_timeout(400)
+        await p.evaluate("location.hash='#/oggi'"); await p.wait_for_timeout(400)
+        await p.click('.quick button:has-text("Registra")'); await p.wait_for_selector('.sheet'); await p.wait_for_timeout(300)
+        check('form: niente chip Giocattolo nelle nuove voci', not await p.evaluate("[...document.querySelectorAll('.sheet .chip')].some(c=>c.textContent==='Giocattolo')"))
+        await p.click('.sheet .chip:has-text("Toy di prova")'); await p.click('.sheet .chip:has-text("Audio guidato")')
+        usi0 = await vault(p, "V.getRec('library','l1').usi")
+        await p.click('.sheet button:has-text("Salva sessione")'); await p.wait_for_timeout(500)
+        check('contenuto collegato conta come usato', await vault(p, "V.getRec('library','l1').usi") == usi0 + 1)
+        check('promemoria di pulizia in Oggi', 'Pulisci: Toy di prova' in await p.inner_text('.quick'))
+        await p.screenshot(path=SHOTS+'27-oggi-pulizia.png')
+        await p.click('.quick button:has-text("Pulisci: Toy di prova")'); await p.wait_for_timeout(400)
+        check('pulizia segnata', 'Pulisci: Toy di prova' not in await p.inner_text('.quick'))
+        await p.evaluate("location.hash='#/diario'"); await p.wait_for_timeout(300)
+        await p.click("main .item >> nth=0"); await p.wait_for_selector('.sheet'); await p.wait_for_timeout(200)
+        await p.keyboard.press('Escape'); await p.wait_for_timeout(250)
+        legacy = await p.evaluate("(async()=>{ const A=(await import('./js/app.js')).App; const L=await import('./js/v-log.js'); L.openSessionForm(A, (await import('./js/vault.js')).getRec('sessions','s1')); await new Promise(r=>setTimeout(r,200)); const on=[...document.querySelectorAll('.sheet .chip[aria-pressed=true]')].map(c=>c.textContent); document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); return on; })()")
+        check('voce v1 con Giocattolo resta valida', 'Giocattolo' in legacy, ','.join(legacy))
+        await p.evaluate("location.hash='#/statistiche'"); await p.wait_for_timeout(400)
+        stats_txt = await p.inner_text('main')
+        check('statistiche per toy e contenuti', all(t in stats_txt for t in ['Toy', 'Contenuti', '#pov']))
+        check('nessuna richiesta di rete verso i siti della libreria', not ext, ', '.join(ext))
+        await p.evaluate("location.hash='#/guida/tecniche'"); await p.wait_for_timeout(300)
         await p.click('main .chip:has-text("Toy")'); await p.wait_for_timeout(200)
         check('filtro per categoria', await p.evaluate("[...document.querySelectorAll('main .item')].length") == 3)
         await p.evaluate("location.hash='#/oggi'"); await p.wait_for_timeout(300)

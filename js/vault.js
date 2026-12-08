@@ -3,7 +3,9 @@
 import * as db from './db.js';
 import { KDF_ITER, b64, unb64, deriveKey, encryptJSON, decryptJSON, randomBytes, vaultAAD } from './crypto.js';
 
-export const COLLS = ['sessions', 'checkins', 'kegel', 'health', 'ideas', 'trophies', 'settings'];
+// schema 2 (v2): library, fantasies e toys. normalize() le crea se mancano, così un archivio v1 si apre senza perdite.
+export const SCHEMA = 2;
+export const COLLS = ['sessions', 'checkins', 'kegel', 'health', 'ideas', 'trophies', 'settings', 'library', 'fantasies', 'toys'];
 const LOCAL_AAD = 'ritmo/v1/local';
 
 let key = null, salt = null, iter = KDF_ITER, data = null, keyDate = 0; // keyDate: quando è stata impostata la passphrase attuale
@@ -13,13 +15,13 @@ export const onChange = fn => { listeners.add(fn); return () => listeners.delete
 const emit = what => listeners.forEach(fn => fn(what));
 
 function emptyData() {
-  const d = { schema: 1 };
+  const d = { schema: SCHEMA };
   for (const c of COLLS) d[c] = {};
   d.settings.main = { id: 'main', weightKg: null, autoLockMin: 3, updatedAt: Date.now() };
   return d;
 }
 function normalize(d) {
-  d.schema ??= 1;
+  d.schema = Math.max(d.schema || 1, SCHEMA);
   for (const c of COLLS) d[c] ??= {};
   d.settings.main ??= { id: 'main', weightKg: null, autoLockMin: 3, updatedAt: 0 };
   return d;

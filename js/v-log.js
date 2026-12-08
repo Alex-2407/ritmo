@@ -2,8 +2,30 @@ import { h, clear, uid, sheet, scale, chips, field, toast, fmtDay, fmtTime, dayK
 import { kcal, protocolById } from './algo.js';
 import { TECHNIQUES, techById } from './techniques.js';
 
-export const STIMULI = ['Mani', 'Lubrificante', 'Giocattolo', 'Fantasia', 'Audio', 'Video', 'Doccia', 'Respirazione', 'Kegel durante'];
+// "Giocattolo" non c'è più tra le scelte (ora ci sono i Toy veri), ma le voci v1 che lo contengono restano valide.
+export const STIMULI = ['Mani', 'Lubrificante', 'Fantasia', 'Audio', 'Video', 'Doccia', 'Respirazione', 'Kegel durante'];
+export const LEGACY_STIMULI = ['Giocattolo'];
 const PROTECTION = ['nessuna', 'preservativo', 'altro'];
+
+// Chip a scelta multipla su record con id: options [[id, etichetta]]. Con molte voci compare un filtro.
+export function pickChips(options, selected = [], { empty, filterAt = 10 } = {}) {
+  const sel = new Set(selected.filter(id => options.some(o => o[0] === id)));
+  const box = h('div', { class: 'chips' });
+  const q = h('input', { type: 'search', placeholder: 'Filtra', 'aria-label': 'Filtra', oninput: () => draw() });
+  const draw = () => {
+    clear(box);
+    const f = q.value.trim().toLowerCase();
+    for (const [id, label] of options) {
+      if (f && !sel.has(id) && !label.toLowerCase().includes(f)) continue;
+      const on = sel.has(id);
+      box.append(h('button', { type: 'button', class: 'chip', 'aria-pressed': String(on), onclick: () => { on ? sel.delete(id) : sel.add(id); draw(); } }, label));
+    }
+  };
+  draw();
+  const wrap = options.length ? h('div', { class: 'stack', style: 'gap:8px' }, options.length > filterAt ? q : null, box) : h('p', { class: 'hint' }, empty || 'Niente da scegliere.');
+  wrap.get = () => [...sel];
+  return wrap;
+}
 
 function seg(options, value, onChange) {
   const wrap = h('div', { class: 'seg', role: 'group' });
@@ -36,7 +58,11 @@ export function openSessionForm(App, existing, prefill = {}) {
   const intensity = scale('Intensità', r.intensity);
   const satisfaction = scale('Soddisfazione', r.satisfaction);
   const cycles = h('input', { type: 'number', min: 0, max: 30, inputmode: 'numeric', value: r.edgeCycles || 0 });
-  const stim = chips(STIMULI, r.stimuli || []);
+  const stim = chips([...STIMULI, ...LEGACY_STIMULI.filter(x => r.stimuli?.includes(x))], r.stimuli || []);
+  const toyOpts = V.list('toys').filter(t => t.attivo !== false || r.toyIds?.includes(t.id)).sort((a, b) => a.nome.localeCompare(b.nome)).map(t => [t.id, t.nome]);
+  const toys = pickChips(toyOpts, r.toyIds || [], { empty: 'Nessun toy nell\'inventario. Aggiungili in Altro → Toy.' });
+  const libOpts = V.list('library').sort((a, b) => (b.preferito - a.preferito) || ((b.usi || 0) - (a.usi || 0))).map(x => [x.id, x.titolo]);
+  const content = pickChips(libOpts, r.libraryIds || [], { empty: 'La libreria è vuota. Aggiungi i tuoi link in Altro → Libreria.' });
   const technique = h('select', null, h('option', { value: '' }, 'Nessuna in particolare'),
     TECHNIQUES.map(t => h('option', { value: t.id, selected: t.id === r.techniqueId }, t.nome)));
   const partner = h('input', { type: 'text', value: r.partner || '', placeholder: 'Nome o iniziale (facoltativo)' });
@@ -56,8 +82,14 @@ export function openSessionForm(App, existing, prefill = {}) {
         pace: pace.get(), orgasm: orgasm.get(), intensity: orgasm.get() ? intensity.get() : null, satisfaction: satisfaction.get(),
         edgeCycles: Number(cycles.value) || 0, stimuli: stim.get(), notes: notes.value.trim(), techniqueId: technique.value || null,
         partner: kind.get() === 'partner' ? partner.value.trim() : '', protection: kind.get() === 'partner' ? protection.get() : null,
+        toyIds: toys.get(), libraryIds: content.get(),
       };
       await V.put('sessions', rec);
+      // I contenuti collegati ora contano come usati (solo quelli aggiunti adesso, per non contare due volte).
+      for (const id of rec.libraryIds.filter(id => !r.libraryIds?.includes(id))) {
+        const it = V.getRec('library', id);
+        if (it) await V.put('library', { ...it, usi: (it.usi || 0) + 1, ultimoUso: (it.ultimoUso || '') > rec.date ? it.ultimoUso : rec.date });
+      }
       close(); toast(existing ? 'Sessione aggiornata' : 'Sessione salvata'); App.refresh();
     },
   },
@@ -69,6 +101,8 @@ export function openSessionForm(App, existing, prefill = {}) {
   field('Ritmo', pace), kcalOut,
   field('Sei venuto?', orgasm), intBox,
   field('Quanto ti è piaciuta nel complesso', satisfaction),
+  field('Toy usati', toys),
+  field('Contenuto usato', content),
   field('Cosa hai usato', stim),
   partnerBox,
   field('Note', notes),
@@ -85,7 +119,8 @@ export function openSessionForm(App, existing, prefill = {}) {
 export function sessionItem(App, x) {
   const k = kcal(x, App.V.settings().weightKg);
   const proto = x.protocolId ? protocolById(x.protocolId)?.name : null;
-  const bits = [fmtTime(x.date), `${x.durationMin} min`, x.kind === 'partner' ? (x.partner || 'con partner') : null, proto ? `edging ${proto}` : null, x.techniqueId ? techById(x.techniqueId)?.nome.toLowerCase() : null, x.edgeCycles ? `${x.edgeCycles} stop` : null, k ? `${k} kcal` : null].filter(Boolean);
+  const bits = [fmtTime(x.date), `${x.durationMin} min`, x.kind === 'partner' ? (x.partner || 'con partner') : null, proto ? `edging ${proto}` : null, x.techniqueId ? techById(x.techniqueId)?.nome.toLowerCase() : null,
+    ...(x.toyIds || []).map(id => App.V.getRec('toys', id)?.nome).filter(Boolean), x.edgeCycles ? `${x.edgeCycles} stop` : null, k ? `${k} kcal` : null].filter(Boolean);
   return h('button', { class: 'item', onclick: () => openSessionForm(App, x) },
     h('div', null, h('div', null, x.orgasm === false ? 'Senza orgasmo' : `Orgasmo da ${x.intensity}`), h('div', { class: 'meta' }, bits.join(', '))),
     h('div', { class: `big ${x.satisfaction >= 8 ? 'hi' : ''}`, 'aria-label': `piacere complessivo ${x.satisfaction}` }, x.satisfaction ?? '–'));

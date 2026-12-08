@@ -47,6 +47,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 button { touch-action: manipulation; }
 :focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
 ::selection { background: var(--red); color: var(--red-ink); }
+[hidden] { display: none !important; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* ---------- Tipografia ---------- */
@@ -378,6 +379,19 @@ body.veiled #app, body.veiled .run, body.veiled .sheet-wrap { filter: blur(28px)
 .proto .pct { font-family: var(--display); font-stretch: 62%; font-weight: 860; font-size: 2rem; text-align: right; line-height: 1; }
 .pbar { grid-column: 1 / -1; height: 3px; background: var(--s3); overflow: hidden; margin-top: 6px; }
 .pbar i { display: block; height: 100%; background: var(--red); }
+
+/* Libreria */
+.lib-item { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; border-bottom: 1px solid var(--line); padding: 4px 0; }
+.lib-main { display: grid; gap: 4px; text-align: left; background: none; border: 0; padding: 10px 2px; cursor: pointer; min-height: 60px; min-width: 0; }
+.lib-title { font-weight: 640; display: flex; gap: 8px; align-items: center; overflow-wrap: anywhere; }
+.lib-main .meta { color: var(--muted); font-size: .86rem; }
+.lib-main .tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.star svg { width: 16px; height: 16px; fill: var(--red); stroke: var(--red); display: block; }
+.btn svg { width: 18px; height: 18px; }
+.chips.sugg .chip { border-style: dashed; color: var(--muted); }
+.chips.sugg:empty { display: none; }
+.rows > .clean strong { color: var(--warn); }
+.rows > .clean .side { color: var(--warn); }
 
 /* Schede tecnica */
 .steps { list-style: none; counter-reset: s; margin: 0; padding: 0; display: grid; border-top: 1px solid var(--line); }

@@ -3,10 +3,13 @@ import { TROPHIES, healthDue, correlations, MIN_CORR_N } from './algo.js';
 import { seg } from './v-log.js';
 import { icon } from './icons.js';
 import { diverging } from './charts.js';
+import { renderToys, renderLibrary } from './v-collections.js';
 
 const SUBS = [
   { id: 'benessere', label: 'Benessere', about: 'Check-in quotidiani e cosa muove la tua voglia' },
   { id: 'salute', label: 'Salute', about: 'Test IST, visite, note per il medico, scadenze' },
+  { id: 'toy', label: 'Toy', about: 'Inventario, pulizia dopo l\'uso, lista dei desideri' },
+  { id: 'libreria', label: 'Libreria', about: 'I tuoi link e contenuti, con tag e voti' },
   { id: 'idee', label: 'Idee', about: 'Cose da provare, obiettivi, preferiti' },
   { id: 'trofei', label: 'Trofei', about: 'Quelli sbloccati e quelli a un passo' },
   { id: 'sicurezza', label: 'Impostazioni', about: 'Profilo, modalità discreta, blocco, passphrase, sync, backup' },
@@ -22,7 +25,7 @@ export function renderMore(main, App, setTitle) {
   }
   setTitle(view.label);
   main.append(h('a', { class: 'back', href: '#/altro' }, icon('back'), 'Altro'));
-  ({ benessere, salute, idee, trofei, sicurezza })[view.id](main, App);
+  ({ benessere, salute, toy: renderToys, libreria: renderLibrary, idee, trofei, sicurezza })[view.id](main, App);
 }
 
 // ---------- Benessere ----------
@@ -116,19 +119,20 @@ function salute(main, App) {
 }
 
 // ---------- Idee ----------
-const CATS = ['Tecnica', 'Accessorio', 'Acquisto', 'Coppia', 'Obiettivo', 'Altro'];
+// Gli acquisti ora stanno nella lista dei desideri dei Toy; le idee v1 con categoria Acquisto restano visibili.
+const CATS = ['Tecnica', 'Coppia', 'Obiettivo', 'Altro'];
 const STATUS = [['da provare', 'Da provare'], ['provato', 'Provato'], ['preferito', 'Preferito'], ['scartato', 'Scartato']];
 const STARTERS = [
   ['Sessione al buio, solo tatto', 'Tecnica'], ['Protocollo Lungo tre volte in una settimana', 'Obiettivo'],
   ['Respirazione 4-6 per tutta la sessione', 'Tecnica'], ['Quattro giorni di pausa, poi confronto l\'intensità', 'Obiettivo'],
-  ['Lubrificante di qualità a base d\'acqua', 'Acquisto'], ['Doccia calda prima', 'Tecnica'],
+  ['Una settimana di squeeze in ogni sessione', 'Obiettivo'], ['Doccia calda prima', 'Tecnica'],
   ['Kegel ogni giorno per quattro settimane', 'Obiettivo'], ['Cambiare orario: mattina invece di sera', 'Tecnica'],
 ];
 function openIdea(App, ex) {
   const V = App.V;
   const r = ex || { id: uid(), title: '', cat: 'Tecnica', status: 'da provare', rating: null, price: '', notes: '' };
   const title = h('input', { type: 'text', value: r.title, required: true });
-  const cat = chips(CATS, [r.cat], { multi: false });
+  const cat = chips([...CATS, ...(CATS.includes(r.cat) ? [] : [r.cat])], [r.cat], { multi: false });
   const status = seg(STATUS, r.status, v => { ratingBox.hidden = v === 'da provare'; });
   const rating = scale('Voto', r.rating ?? 7);
   const price = h('input', { type: 'text', value: r.price || '', placeholder: 'Es. 15 €' });
@@ -141,7 +145,7 @@ function openIdea(App, ex) {
       close(); toast('Idea salvata'); App.refresh();
     },
   },
-  field('Idea', title), field('Categoria', cat), field('Stato', status), ratingBox, field('Prezzo (se è un acquisto)', price), field('Note', notes),
+  field('Idea', title), field('Categoria', cat), field('Stato', status), ratingBox, r.price ? field('Prezzo', price) : null, field('Note', notes),
   h('div', { class: 'row between' },
     ex ? h('button', { type: 'button', class: 'btn danger', onclick: async () => { await V.remove('ideas', r.id); close(); App.refresh(); } }, 'Elimina') : h('span'),
     h('button', { class: 'btn primary' }, 'Salva'))));
@@ -157,6 +161,7 @@ function idee(main, App) {
         i.rating ? h('div', { class: 'big' }, i.rating) : h('span')))));
   });
   main.append(h('div', { class: 'stack-l' },
+    h('p', { class: 'small faint' }, 'Le cose da comprare ora stanno nella ', h('a', { class: 'link', href: '#/altro/toy' }, 'lista dei desideri'), '.'),
     h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: () => openIdea(App) }, 'Nuova idea'),
       ctx.ideas.length ? null : h('button', { class: 'btn', onclick: async () => {
         for (const [title, cat] of STARTERS) await App.V.put('ideas', { id: uid(), title, cat, status: 'da provare', rating: null, price: '', notes: '' });

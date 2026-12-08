@@ -5,6 +5,7 @@ import { openSessionForm } from './v-log.js';
 import { runGuided, runKegel } from './v-guide.js';
 import { openCheckin, trophyCard } from './v-more.js';
 import { icon } from './icons.js';
+import { toysToClean, markClean } from './v-collections.js';
 
 const row = (title, sub, side, onclick, cls = '') =>
   h('button', { class: cls, onclick }, h('strong', null, title), h('span', { class: 'sub' }, sub), h('span', { class: 'side' }, side));
@@ -44,6 +45,7 @@ export function renderToday(main, App) {
             checkedIn ? tick.cloneNode(true) : '', () => openCheckin(App), checkedIn ? 'done' : ''),
           row('Kegel', kegelDone ? 'Fatto oggi' : `Livello ${kl.lvl}, circa 5 minuti`, kegelDone ? tick.cloneNode(true) : `liv. ${kl.lvl}`,
             () => runKegel(App, kl), kegelDone ? 'done' : ''),
+          ...toysToClean(ctx).map(t => row(`Pulisci: ${t.nome}`, 'Tocca quando l\'hai lavato', h('span', { class: 'check' }, icon('drop')), () => markClean(App, t.id), 'clean')),
           row('Idee', `${ctx.ideas.filter(i => i.status === 'da provare').length} da provare`, '', () => App.go('altro/idee'))))),
 
     h('div', { class: 'today-side' },
