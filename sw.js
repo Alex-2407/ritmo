@@ -1,10 +1,10 @@
 // Cache dell'app per l'uso offline. I dati non passano mai da qui: stanno in IndexedDB, cifrati.
 const VERSION = 'ritmo-v1';
 const ASSETS = [
-  './', './index.html', './manifest.webmanifest', './css/app.css', './fonts/bricolage.woff2',
+  './', './index.html', './manifest.webmanifest', './css/app.css', './fonts/archivo.woff2',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
   './js/app.js', './js/util.js', './js/crypto.js', './js/db.js', './js/vault.js', './js/sync.js', './js/algo.js',
-  './js/charts.js', './js/icons.js', './js/v-today.js', './js/v-log.js', './js/v-guide.js', './js/v-stats.js', './js/v-more.js',
+  './js/charts.js', './js/icons.js', './js/ring.js', './js/v-today.js', './js/v-log.js', './js/v-guide.js', './js/v-stats.js', './js/v-more.js',
 ];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));

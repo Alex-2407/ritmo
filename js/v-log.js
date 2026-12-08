@@ -25,21 +25,21 @@ export function openSessionForm(App, existing, prefill = {}) {
   const kcalOut = h('span', { class: 'hint' });
   const updKcal = () => {
     const k = kcal({ kind: kind.get(), pace: pace.get(), durationMin: Number(dur.value) }, weight);
-    kcalOut.textContent = k != null ? `≈ ${k} kcal stimate` : 'Imposta il peso in Altro per stimare le calorie.';
+    kcalOut.textContent = k != null ? `Circa ${k} kcal bruciate` : 'Imposta il peso in Altro → Impostazioni per stimare le calorie.';
   };
   const kind = seg([['solo', 'Da solo'], ['partner', 'Con partner']], r.kind, () => { partnerBox.hidden = kind.get() !== 'partner'; updKcal(); });
   const date = h('input', { type: 'datetime-local', value: localInputValue(r.date) });
   const dur = h('input', { type: 'number', min: 1, max: 600, inputmode: 'numeric', value: r.durationMin, oninput: updKcal });
   const pace = seg([['calma', 'Calma'], ['normale', 'Normale'], ['intensa', 'Intensa']], r.pace || 'normale', updKcal);
-  const orgasm = seg([[true, 'Sì'], [false, 'No']], r.orgasm !== false, v => { intBox.hidden = !v; });
+  const orgasm = seg([[true, 'Sì'], [false, 'No, mi sono fermato']], r.orgasm !== false, v => { intBox.hidden = !v; });
   const intensity = scale('Intensità', r.intensity);
   const satisfaction = scale('Soddisfazione', r.satisfaction);
   const cycles = h('input', { type: 'number', min: 0, max: 30, inputmode: 'numeric', value: r.edgeCycles || 0 });
   const stim = chips(STIMULI, r.stimuli || []);
   const partner = h('input', { type: 'text', value: r.partner || '', placeholder: 'Nome o iniziale (facoltativo)' });
   const protection = seg(PROTECTION.map(p => [p, p[0].toUpperCase() + p.slice(1)]), r.protection || 'preservativo');
-  const notes = h('textarea', { placeholder: 'Cosa ha funzionato, cosa cambiare la prossima volta' }, r.notes || '');
-  const partnerBox = h('div', { class: 'stack', hidden: r.kind !== 'partner' }, field('Partner', partner), field('Protezione', protection));
+  const notes = h('textarea', { placeholder: 'Cosa ti ha fatto venire forte, cosa cambiare la prossima volta' }, r.notes || '');
+  const partnerBox = h('div', { class: 'stack', hidden: r.kind !== 'partner' }, field('Con chi', partner), field('Protezione', protection));
   const intBox = h('div', { class: 'stack', hidden: r.orgasm === false }, field('Intensità dell\'orgasmo', intensity));
   updKcal();
 
@@ -55,35 +55,36 @@ export function openSessionForm(App, existing, prefill = {}) {
         partner: kind.get() === 'partner' ? partner.value.trim() : '', protection: kind.get() === 'partner' ? protection.get() : null,
       };
       await V.put('sessions', rec);
-      close(); toast(existing ? 'Voce aggiornata' : 'Voce salvata'); App.refresh();
+      close(); toast(existing ? 'Sessione aggiornata' : 'Sessione salvata'); App.refresh();
     },
   },
-  proto ? h('p', { class: 'tag' }, `Sessione guidata: ${proto.name}`) : null,
-  field('Tipo', kind), field('Quando', date),
-  h('div', { class: 'grid2' }, field('Durata (minuti)', dur), field('Cicli di pausa', cycles, 'Le volte che ti sei fermato prima del punto di non ritorno')),
+  proto ? h('p', null, h('span', { class: 'tag red' }, `Edging guidato: ${proto.name}`)) : null,
+  field('Come', kind), field('Quando', date),
+  h('div', { class: 'grid2' }, field('Durata (minuti)', dur), field('Stop prima di venire', cycles)),
+  h('p', { class: 'hint', style: 'margin-top:-6px' }, 'Le volte che ti sei fermato prima del punto di non ritorno (edging).'),
   field('Ritmo', pace), kcalOut,
-  field('Orgasmo', orgasm), intBox,
-  field('Soddisfazione complessiva', satisfaction),
+  field('Sei venuto?', orgasm), intBox,
+  field('Quanto ti è piaciuta nel complesso', satisfaction),
   field('Cosa hai usato', stim),
   partnerBox,
   field('Note', notes),
   h('div', { class: 'row between' },
     existing ? h('button', { type: 'button', class: 'btn danger', onclick: async () => {
-      if (await confirmSheet('Eliminare questa voce?', 'La voce sparisce anche dagli altri dispositivi alla prossima sincronizzazione.', 'Elimina', { danger: true })) {
-        await V.remove('sessions', r.id); close(); toast('Voce eliminata'); App.refresh();
+      if (await confirmSheet('Eliminare questa sessione?', 'Sparisce anche dagli altri dispositivi alla prossima sincronizzazione.', 'Elimina', { danger: true })) {
+        await V.remove('sessions', r.id); close(); toast('Sessione eliminata'); App.refresh();
       }
     } }, 'Elimina') : h('span'),
-    h('button', { class: 'btn primary' }, existing ? 'Salva modifiche' : 'Salva voce')));
-  const close = sheet(existing ? 'Modifica voce' : 'Nuova voce', body);
+    h('button', { class: 'btn primary' }, existing ? 'Salva modifiche' : 'Salva sessione')));
+  const close = sheet(existing ? 'Modifica sessione' : 'Nuova sessione', body);
 }
 
 export function sessionItem(App, x) {
   const k = kcal(x, App.V.settings().weightKg);
   const proto = x.protocolId ? protocolById(x.protocolId)?.name : null;
-  const bits = [fmtTime(x.date), `${x.durationMin} min`, x.kind === 'partner' ? (x.partner || 'con partner') : null, proto ? `guida ${proto}` : null, x.edgeCycles ? `${x.edgeCycles} cicli` : null, k ? `${k} kcal` : null].filter(Boolean);
+  const bits = [fmtTime(x.date), `${x.durationMin} min`, x.kind === 'partner' ? (x.partner || 'con partner') : null, proto ? `edging ${proto}` : null, x.edgeCycles ? `${x.edgeCycles} stop` : null, k ? `${k} kcal` : null].filter(Boolean);
   return h('button', { class: 'item', onclick: () => openSessionForm(App, x) },
-    h('div', null, h('div', null, x.orgasm === false ? 'Senza orgasmo' : `Intensità ${x.intensity}`), h('div', { class: 'meta' }, bits.join(', '))),
-    h('div', { class: 'big', 'aria-label': `soddisfazione ${x.satisfaction}` }, x.satisfaction ?? '–'));
+    h('div', null, h('div', null, x.orgasm === false ? 'Senza orgasmo' : `Orgasmo da ${x.intensity}`), h('div', { class: 'meta' }, bits.join(', '))),
+    h('div', { class: `big ${x.satisfaction >= 8 ? 'hi' : ''}`, 'aria-label': `piacere complessivo ${x.satisfaction}` }, x.satisfaction ?? '–'));
 }
 
 export function renderLog(main, App) {
@@ -94,8 +95,8 @@ export function renderLog(main, App) {
     clear(listBox);
     const xs = ctx.sessions.filter(x => filter === 'tutto' || x.kind === filter);
     if (!xs.length) {
-      listBox.append(h('div', { class: 'empty' }, h('p', null, 'Ancora nessuna voce. Registrane una ora oppure prova una sessione guidata.'),
-        h('button', { class: 'btn primary', onclick: () => openSessionForm(App) }, 'Registra una voce')));
+      listBox.append(h('div', { class: 'empty' }, h('p', null, 'Ancora nessuna sessione. Registra l\'ultima adesso, oppure fai un edging guidato dalla Guida.'),
+        h('button', { class: 'btn primary', onclick: () => openSessionForm(App) }, 'Registra una sessione')));
       return;
     }
     let last = '';
@@ -108,8 +109,8 @@ export function renderLog(main, App) {
   main.append(h('div', { class: 'stack' },
     h('div', { class: 'row between' },
       seg([['tutto', 'Tutto'], ['solo', 'Da solo'], ['partner', 'Partner']], filter, v => { filter = v; draw(); }),
-      h('button', { class: 'btn primary small', onclick: () => openSessionForm(App) }, 'Nuova voce')),
-    h('p', { class: 'small faint' }, 'Il numero a destra è la soddisfazione complessiva.'),
+      h('button', { class: 'btn primary small', onclick: () => openSessionForm(App) }, 'Registra')),
+    h('p', { class: 'small faint' }, 'Il numero a destra è quanto ti è piaciuta nel complesso.'),
     listBox));
   draw();
 }

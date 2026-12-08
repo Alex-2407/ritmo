@@ -1,4 +1,4 @@
-import { h, clear, addDays, startOfWeek, fmtDay, fmtMonth, round1 } from './util.js';
+import { h, clear, addDays, startOfWeek, fmtDay, fmtMonth, round1, fmtNum } from './util.js';
 import { kcal, timeAnalysis, restAnalysis, armStats, longestStreak } from './algo.js';
 import { heatmap, bars, line } from './charts.js';
 import { seg, STIMULI } from './v-log.js';
@@ -25,7 +25,7 @@ function periods(range, sessions) {
 
 function table(head, rows) {
   return h('table', { class: 'data' }, h('thead', null, h('tr', null, head.map((x, i) => h('th', { class: i ? 'num' : '' }, x)))),
-    h('tbody', null, rows.map(r => h('tr', null, r.map((x, i) => h('td', { class: i ? 'num' : '' }, x ?? '–'))))));
+    h('tbody', null, rows.map(r => h('tr', null, r.map((x, i) => h('td', { class: i ? 'num' : '' }, fmtNum(x) ?? '–'))))));
 }
 
 export function renderStats(main, App) {
@@ -37,11 +37,11 @@ export function renderStats(main, App) {
     const from = range === 'all' ? new Date(0) : addDays(new Date(), -Number(range));
     const xs = ctx.sessions.filter(s => new Date(s.date) >= from);
     if (!ctx.sessions.length) {
-      body.append(h('div', { class: 'empty' }, 'I numeri compaiono dopo le prime voci del diario.'));
+      body.append(h('div', { class: 'empty' }, 'I numeri compaiono dopo le prime sessioni nel diario.'));
       return;
     }
     const days = range === 'all' ? Math.max(7, (Date.now() - Math.min(...ctx.sessions.map(s => +new Date(s.date)))) / 864e5) : Number(range);
-    const avg = f => { const v = xs.map(f).filter(x => x != null); return v.length ? round1(v.reduce((a, b) => a + b, 0) / v.length) : '–'; };
+    const avg = f => { const v = xs.map(f).filter(x => x != null); return v.length ? fmtNum(round1(v.reduce((a, b) => a + b, 0) / v.length)) : '–'; };
     const totKcal = xs.reduce((a, s) => a + (kcal(s, ctx.weight) || 0), 0);
     const per = periods(range, ctx.sessions);
     const buckets = per.map(p => xs.filter(s => { const d = new Date(s.date); return d >= p.a && d < p.b; }));
@@ -49,37 +49,37 @@ export function renderStats(main, App) {
 
     body.append(
       h('section', { class: 'stats' },
-        h('div', { class: 'stat' }, h('b', null, xs.length), h('span', null, 'voci')),
-        h('div', { class: 'stat' }, h('b', null, round1(xs.length / (days / 7))), h('span', null, 'a settimana')),
-        h('div', { class: 'stat' }, h('b', null, avg(s => s.intensity)), h('span', null, 'intensità media')),
-        h('div', { class: 'stat' }, h('b', null, avg(s => s.satisfaction)), h('span', null, 'soddisfazione media')),
+        h('div', { class: 'stat' }, h('b', null, xs.length), h('span', null, 'sessioni')),
+        h('div', { class: 'stat' }, h('b', null, fmtNum(round1(xs.length / (days / 7)))), h('span', null, 'a settimana')),
+        h('div', { class: 'stat' }, h('b', null, avg(s => s.intensity)), h('span', null, 'orgasmo medio')),
+        h('div', { class: 'stat' }, h('b', null, avg(s => s.satisfaction)), h('span', null, 'piacere medio')),
         h('div', { class: 'stat' }, h('b', null, avg(s => s.durationMin)), h('span', null, 'minuti in media')),
-        h('div', { class: 'stat' }, h('b', null, ctx.weight ? totKcal : '–'), h('span', null, ctx.weight ? 'kcal stimate' : 'kcal: manca il peso')),
-        h('div', { class: 'stat' }, h('b', null, longestStreak(ctx.sessions.map(s => dayKey(s.date)))), h('span', null, 'giorni consecutivi, record'))),
+        h('div', { class: 'stat' }, h('b', null, ctx.weight ? totKcal : '–'), h('span', null, ctx.weight ? 'kcal bruciate' : 'kcal: manca il peso')),
+        h('div', { class: 'stat' }, h('b', null, longestStreak(ctx.sessions.map(s => dayKey(s.date)))), h('span', null, 'giorni di fila, record'))),
 
       h('section', { class: 'stack' }, h('h2', null, 'Calendario'), heatmap(ctx.sessions)),
 
       h('section', { class: 'stack' }, h('h2', null, 'Frequenza'),
-        bars(buckets.map((b, i) => ({ label: per[i].label, value: b.length, showLabel: i % labelEvery === 0, tip: `${per[i].long}: ${b.length} ${b.length === 1 ? 'voce' : 'voci'}` })))),
+        bars(buckets.map((b, i) => ({ label: per[i].label, value: b.length, showLabel: i % labelEvery === 0, tip: `${per[i].long}: ${b.length} ${b.length === 1 ? 'sessione' : 'sessioni'}` })))),
 
-      h('section', { class: 'stack' }, h('h2', null, 'Intensità media'),
+      h('section', { class: 'stack' }, h('h2', null, 'Intensità dell\'orgasmo'),
         line(buckets.map((b, i) => {
           const v = b.filter(s => s.intensity).map(s => s.intensity);
           const value = v.length ? round1(v.reduce((a, c) => a + c, 0) / v.length) : null;
-          return { label: per[i].label, value, showLabel: i % labelEvery === 0, tip: `${per[i].long}: ${value ?? 'nessun dato'}` };
+          return { label: per[i].label, value, showLabel: i % labelEvery === 0, tip: `${per[i].long}: ${value != null ? fmtNum(value) : 'nessun dato'}` };
         }))),
 
-      h('section', { class: 'stack' }, h('h2', null, 'Protocolli guidati'),
-        table(['Protocollo', 'Volte', 'Intensità media'], armStats(ctx.guided).sort((a, b) => (b.mean || 0) - (a.mean || 0)).map(a => [a.name, a.n, a.mean ? round1(a.mean) : null]))),
+      h('section', { class: 'stack' }, h('h2', null, 'Edging guidato'),
+        table(['Protocollo', 'Volte', 'Orgasmo medio'], armStats(ctx.guided).sort((a, b) => (b.mean || 0) - (a.mean || 0)).map(a => [a.name, a.n, a.mean ? round1(a.mean) : null]))),
 
-      h('section', { class: 'stack' }, h('h2', null, 'Pausa tra le sessioni'),
-        table(['Pausa', 'Voci', 'Intensità media'], restAnalysis(ctx.sessions).rows.map(r => [r.label, r.n, r.avg]))),
+      h('section', { class: 'stack' }, h('h2', null, 'Pausa tra una volta e l\'altra'),
+        table(['Pausa', 'Sessioni', 'Orgasmo medio'], restAnalysis(ctx.sessions).rows.map(r => [r.label, r.n, r.avg]))),
 
       h('section', { class: 'stack' }, h('h2', null, 'Orario'),
-        table(['Momento', 'Voci', 'Intensità media'], timeAnalysis(xs).map(r => [r.label, r.n, r.avg]))),
+        table(['Momento', 'Sessioni', 'Orgasmo medio'], timeAnalysis(xs).map(r => [r.label, r.n, r.avg]))),
 
       h('section', { class: 'stack' }, h('h2', null, 'Cosa hai usato'),
-        table(['Elemento', 'Volte', 'Soddisfazione media'], STIMULI.map(st => {
+        table(['Elemento', 'Volte', 'Piacere medio'], STIMULI.map(st => {
           const w = xs.filter(s => s.stimuli?.includes(st));
           return [st, w.length, w.length ? round1(w.reduce((a, s) => a + (s.satisfaction || 0), 0) / w.length) : null];
         }).filter(r => r[1] > 0).sort((a, b) => (b[2] || 0) - (a[2] || 0)))),

@@ -1,27 +1,27 @@
-import { h, s, clear, uid, sheet, scale, chips, field, toast, confirmSheet, dayKey, parseDay, fmtDay, fmtDayLong, round1 } from './util.js';
+import { h, s, clear, uid, sheet, scale, chips, field, toggle, toast, confirmSheet, dayKey, parseDay, fmtDay, fmtDayLong, round1 } from './util.js';
 import { TROPHIES, healthDue, correlations, MIN_CORR_N } from './algo.js';
 import { seg } from './v-log.js';
 import { icon } from './icons.js';
 import { diverging } from './charts.js';
 
 const SUBS = [
-  { id: 'benessere', label: 'Benessere', about: 'Check-in quotidiani e cosa influenza il desiderio' },
-  { id: 'salute', label: 'Salute e prevenzione', about: 'Test, note per il medico, scadenze' },
-  { id: 'idee', label: 'Idee e obiettivi', about: 'Cose da provare, acquisti, preferiti' },
-  { id: 'trofei', label: 'Trofei', about: 'Traguardi sbloccati e quelli vicini' },
-  { id: 'sicurezza', label: 'Sicurezza e sync', about: 'Peso, blocco, passphrase, GitHub, backup' },
+  { id: 'benessere', label: 'Benessere', about: 'Check-in quotidiani e cosa muove la tua voglia' },
+  { id: 'salute', label: 'Salute', about: 'Test IST, visite, note per il medico, scadenze' },
+  { id: 'idee', label: 'Idee', about: 'Cose da provare, obiettivi, preferiti' },
+  { id: 'trofei', label: 'Trofei', about: 'Quelli sbloccati e quelli a un passo' },
+  { id: 'sicurezza', label: 'Impostazioni', about: 'Profilo, modalità discreta, blocco, passphrase, sync, backup' },
 ];
 
 export function renderMore(main, App, setTitle) {
   const { sub } = App.route();
   const view = SUBS.find(x => x.id === sub);
   if (!view) {
-    main.append(h('div', { class: 'list' }, SUBS.map(x => h('button', { class: 'item', onclick: () => App.go(`altro/${x.id}`) },
-      h('div', null, h('h3', null, x.label), h('div', { class: 'meta' }, x.about)), h('span', { class: 'faint', 'aria-hidden': 'true' }, '›')))));
+    main.append(h('div', { class: 'rows' }, SUBS.map(x => h('button', { onclick: () => App.go(`altro/${x.id}`) },
+      h('strong', null, x.label), h('span', { class: 'sub' }, x.about), h('span', { class: 'side', 'aria-hidden': 'true' }, icon('next'))))));
     return;
   }
   setTitle(view.label);
-  main.append(h('button', { class: 'link', style: 'margin-bottom:14px', onclick: () => App.go('altro') }, 'Indietro'));
+  main.append(h('a', { class: 'back', href: '#/altro' }, icon('back'), 'Altro'));
   ({ benessere, salute, idee, trofei, sicurezza })[view.id](main, App);
 }
 
@@ -31,7 +31,7 @@ export function openCheckin(App, day = dayKey()) {
   const ex = V.getRec('checkins', day);
   const c = ex || { id: day, day, desire: 5, energy: 6, mood: 6, stress: 4, sleep: 7, training: 'riposo', diet: 'mantenimento', alcohol: false, notes: '' };
   const date = h('input', { type: 'date', value: c.day, max: dayKey() });
-  const desire = scale('Desiderio', c.desire), energy = scale('Energia', c.energy), mood = scale('Umore', c.mood), stress = scale('Stress', c.stress);
+  const desire = scale('Voglia', c.desire), energy = scale('Energia', c.energy), mood = scale('Umore', c.mood), stress = scale('Stress', c.stress);
   const sleep = h('input', { type: 'number', step: 0.5, min: 0, max: 16, inputmode: 'decimal', value: c.sleep });
   const training = seg([['riposo', 'Riposo'], ['pesi', 'Pesi'], ['cardio', 'Cardio'], ['entrambi', 'Entrambi']], c.training);
   const diet = seg([['deficit', 'Deficit'], ['mantenimento', 'Mantenimento'], ['surplus', 'Surplus']], c.diet);
@@ -46,7 +46,7 @@ export function openCheckin(App, day = dayKey()) {
       close(); toast('Check-in salvato'); App.refresh();
     },
   },
-  field('Giorno', date), field('Desiderio', desire), field('Energia', energy), field('Umore', mood), field('Stress', stress),
+  field('Giorno', date), field('Voglia di sesso', desire), field('Energia', energy), field('Umore', mood), field('Stress', stress),
   h('div', { class: 'grid2' }, field('Ore di sonno', sleep), field('Alcol', alcohol)),
   field('Allenamento', training), field('Alimentazione', diet), field('Note', notes),
   h('button', { class: 'btn primary block' }, 'Salva check-in')));
@@ -57,16 +57,16 @@ function benessere(main, App) {
   const cors = correlations(ctx.checkins);
   const list = h('div', { class: 'list' }, ctx.checkins.slice(0, 60).map(c => h('button', { class: 'item', onclick: () => openCheckin(App, c.day) },
     h('div', null, fmtDay(parseDay(c.day)), h('div', { class: 'meta' }, `energia ${c.energy}, umore ${c.mood}, stress ${c.stress}, sonno ${c.sleep ?? '–'} h, ${c.training}, ${c.diet}${c.alcohol ? ', alcol' : ''}`)),
-    h('div', { class: 'big', 'aria-label': `desiderio ${c.desire}` }, c.desire))));
+    h('div', { class: `big ${c.desire >= 8 ? 'hi' : ''}`, 'aria-label': `voglia ${c.desire}` }, c.desire))));
   main.append(h('div', { class: 'stack-l' },
     h('button', { class: 'btn primary block', onclick: () => openCheckin(App) }, 'Check-in di oggi'),
     h('section', { class: 'stack' },
-      h('h2', null, 'Cosa muove il tuo desiderio'),
+      h('h2', null, 'Cosa muove la tua voglia'),
       h('p', { class: 'small muted' }, ctx.checkins.length < MIN_CORR_N
         ? `Le correlazioni compaiono dopo ${MIN_CORR_N} check-in (ne hai ${ctx.checkins.length}). Più giorni registri, più sono affidabili.`
-        : 'Correlazione tra ogni fattore e il desiderio dello stesso giorno, da -1 a +1. Sotto ±0,3 è un legame debole. Indica un legame, non per forza una causa.'),
+        : 'Quanto ogni fattore va insieme alla tua voglia dello stesso giorno, da -1 a +1. Sotto ±0,3 il legame è debole. È un legame, non per forza una causa.'),
       diverging(cors)),
-    h('section', { class: 'stack' }, h('h2', null, 'Storico'), h('p', { class: 'small faint' }, 'Il numero a destra è il desiderio.'),
+    h('section', { class: 'stack' }, h('h2', null, 'Storico'), h('p', { class: 'small faint' }, 'Il numero a destra è la voglia.'),
       ctx.checkins.length ? list : h('div', { class: 'empty' }, 'Nessun check-in ancora.'))));
 }
 
@@ -198,6 +198,7 @@ async function sicurezza(main, App) {
 
   const weight = h('input', { type: 'number', min: 30, max: 250, step: 0.1, inputmode: 'decimal', value: st.weightKg ?? '' });
   const lockMin = seg([[1, '1 min'], [3, '3 min'], [5, '5 min'], [15, '15 min']], st.autoLockMin || 3);
+  const discreet = toggle('Modalità discreta', !!st.discreet, 'Nelle schermate che si vedono appena apri l\'app i titoli espliciti diventano neutri. Utile se qualcuno ti guarda lo schermo.');
   const owner = h('input', { type: 'text', value: sync.owner, autocapitalize: 'off' });
   const repo = h('input', { type: 'text', value: sync.repo, autocapitalize: 'off' });
   const token = h('input', { type: 'password', value: sync.token, autocomplete: 'off', placeholder: 'github_pat_…' });
@@ -218,9 +219,10 @@ async function sicurezza(main, App) {
 
   main.append(h('div', { class: 'stack-l' },
     h('section', { class: 'panel stack' }, h('h2', null, 'Profilo'),
-      field('Peso (kg)', weight, 'Serve solo per stimare le calorie.'),
+      field('Peso (kg)', weight, 'Serve solo per stimare le calorie bruciate.'),
       field('Blocco automatico dopo', lockMin),
-      h('button', { class: 'btn primary', onclick: async () => { await V.saveSettings({ weightKg: weight.value ? Number(weight.value) : null, autoLockMin: lockMin.get() }); toast('Salvato'); } }, 'Salva')),
+      discreet,
+      h('button', { class: 'btn primary', onclick: async () => { await V.saveSettings({ weightKg: weight.value ? Number(weight.value) : null, autoLockMin: lockMin.get(), discreet: discreet.get() }); toast('Impostazioni salvate'); App.refresh(); } }, 'Salva')),
 
     h('section', { class: 'panel stack' }, h('h2', null, 'Sincronizzazione con GitHub'),
       h('p', { class: 'small muted' }, 'Su GitHub va solo il file cifrato, in un repository privato separato dal codice. Il token resta su questo dispositivo, cifrato.'),

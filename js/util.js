@@ -36,6 +36,8 @@ export const uid = () => {
 
 export const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 export const round1 = x => Math.round(x * 10) / 10;
+// Numeri all'italiana: virgola decimale.
+export const fmtNum = x => (typeof x === 'number' ? String(x).replace('.', ',') : x);
 
 const MESI = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
 const GIORNI = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
@@ -69,7 +71,16 @@ export function toast(msg, kind = '') {
 // Pannello modale dal basso. Restituisce una funzione per chiuderlo.
 export function sheet(title, body, { onClose, wide } = {}) {
   const prev = document.activeElement;
-  const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); onClose?.(); prev?.focus?.(); };
+  let closed = false;
+  const close = () => {
+    if (closed) return; closed = true;
+    document.removeEventListener('keydown', onKey);
+    // Uscita animata; con movimento ridotto l'animazione dura ~0 e il pannello sparisce subito.
+    wrap.classList.add('out');
+    const gone = () => wrap.remove();
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) gone(); else setTimeout(gone, 200);
+    onClose?.(); prev?.focus?.();
+  };
   const onKey = e => { if (e.key === 'Escape') close(); };
   const panel = h('div', { class: `sheet ${wide ? 'wide' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
     h('div', { class: 'sheet-head' },
@@ -128,6 +139,20 @@ export function chips(options, selected = [], { multi = true, onChange } = {}) {
   render();
   wrap.get = () => [...sel];
   return wrap;
+}
+
+// Interruttore sì/no con etichetta. Restituisce la label; .get() legge lo stato.
+export function toggle(label, checked, hint) {
+  const input = h('input', { type: 'checkbox', role: 'switch', checked });
+  const el = h('label', { class: 'switch' }, h('span', { class: 'stack', style: 'gap:2px' }, h('span', null, label), hint ? h('span', { class: 'hint' }, hint) : null), input);
+  el.get = () => input.checked;
+  return el;
+}
+
+// Esegue un cambio di schermata con View Transitions dove disponibili.
+export function transition(fn) {
+  if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return fn();
+  document.startViewTransition(fn);
 }
 
 export function field(label, control, hint) {

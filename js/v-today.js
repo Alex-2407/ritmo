@@ -1,9 +1,12 @@
-import { h, dayKey, addDays, startOfWeek } from './util.js';
-import { suggestProtocol, weeklyInsights, healthDue, kcal, TROPHIES } from './algo.js';
+import { h, dayKey, startOfWeek } from './util.js';
+import { suggestProtocol, weeklyInsights, healthDue, kcal, TROPHIES, kegelLevel } from './algo.js';
 import { openSessionForm } from './v-log.js';
 import { runGuided, runKegel } from './v-guide.js';
-import { kegelLevel } from './algo.js';
 import { openCheckin, trophyCard } from './v-more.js';
+import { icon } from './icons.js';
+
+const row = (title, sub, side, onclick, cls = '') =>
+  h('button', { class: cls, onclick }, h('strong', null, title), h('span', { class: 'sub' }, sub), h('span', { class: 'side' }, side));
 
 export function renderToday(main, App) {
   const ctx = App.ctx();
@@ -11,6 +14,7 @@ export function renderToday(main, App) {
   const checkedIn = ctx.checkins.some(c => c.day === today);
   const kegelDone = ctx.kegel.some(k => dayKey(k.date) === today);
   const sug = suggestProtocol(ctx.guided).pick;
+  const kl = kegelLevel(ctx.kegel.length);
 
   const w0 = startOfWeek(new Date());
   const week = ctx.sessions.filter(s => new Date(s.date) >= w0);
@@ -20,23 +24,31 @@ export function renderToday(main, App) {
   // Il trofeo non ancora sbloccato più vicino al traguardo.
   const next = TROPHIES.filter(t => !unlocked.has(t.id)).map(t => ({ t, p: t.p(ctx) })).sort((a, b) => b.p - a.p)[0];
   const due = healthDue(ctx.health).filter(d => d.days <= 30);
-  const insights = weeklyInsights(ctx);
+  const insights = App.discreet() ? [] : weeklyInsights(ctx);
+  const tick = h('span', { class: 'check', 'aria-label': 'fatto' }, icon('check'));
 
-  main.append(h('div', { class: 'stack-l' },
-    h('div', { class: 'quick' },
-      h('button', { class: 'lead', onclick: () => runGuided(App, sug) },
-        h('span', null, 'Sessione guidata consigliata'), h('strong', null, sug.name)),
-      h('button', { onclick: () => openSessionForm(App) }, h('strong', null, 'Registra'), h('span', null, 'Una voce in pochi secondi')),
-      h('button', { class: checkedIn ? 'done' : '', onclick: () => openCheckin(App) },
-        h('strong', null, 'Check-in'), h('span', null, checkedIn ? 'Fatto oggi, tocca per modificare' : 'Desiderio, energia, sonno')),
-      h('button', { class: kegelDone ? 'done' : '', onclick: () => runKegel(App, kegelLevel(ctx.kegel.length)) },
-        h('strong', null, 'Kegel'), h('span', null, kegelDone ? 'Fatto oggi' : `Livello ${kegelLevel(ctx.kegel.length).lvl}, circa 5 minuti`)),
-      h('button', { onclick: () => App.go('altro/idee') }, h('strong', null, 'Idee'), h('span', null, `${ctx.ideas.filter(i => i.status === 'da provare').length} da provare`))),
+  main.append(h('div', { class: 'today' },
+    h('div', { class: 'today-main' },
+      h('div', { class: 'quick' },
+        h('button', { class: 'lead', onclick: () => runGuided(App, sug) },
+          h('span', { class: 'k' }, App.say('Edging guidato, consigliato ora', 'Consigliato ora')),
+          h('strong', null, sug.name),
+          h('span', { class: 'meta-row' },
+            h('span', null, `${sug.warmup} min di riscaldamento, ${sug.cycles} stop`),
+            h('span', { class: 'go' }, 'Inizia'))),
+        h('div', { class: 'rows' },
+          row('Registra', App.say('Una sessione in pochi secondi', 'Una voce in pochi secondi'), icon('plus'), () => openSessionForm(App)),
+          row('Check-in', checkedIn ? 'Fatto oggi, tocca per modificare' : App.say('Voglia, energia, sonno, erezione', 'Energia, umore, sonno'),
+            checkedIn ? tick.cloneNode(true) : '', () => openCheckin(App), checkedIn ? 'done' : ''),
+          row('Kegel', kegelDone ? 'Fatto oggi' : `Livello ${kl.lvl}, circa 5 minuti`, kegelDone ? tick.cloneNode(true) : `liv. ${kl.lvl}`,
+            () => runKegel(App, kl), kegelDone ? 'done' : ''),
+          row('Idee', `${ctx.ideas.filter(i => i.status === 'da provare').length} da provare`, '', () => App.go('altro/idee'))))),
 
+    h('div', { class: 'today-side' },
     h('section', { class: 'stats', 'aria-label': 'Questa settimana' },
-      h('div', { class: 'stat' }, h('b', null, week.length), h('span', null, 'voci questa settimana')),
+      h('div', { class: 'stat' }, h('b', null, week.length), h('span', null, App.say('sessioni questa settimana', 'voci questa settimana'))),
       h('div', { class: 'stat' }, h('b', null, ctx.checkinStreak), h('span', null, 'giorni di check-in di fila')),
-      h('div', { class: 'stat' }, h('b', null, ctx.weight ? weekKcal : '–'), h('span', null, ctx.weight ? 'kcal stimate questa settimana' : 'kcal: imposta il peso')),
+      h('div', { class: 'stat' }, h('b', null, ctx.weight ? weekKcal : '–'), h('span', null, ctx.weight ? 'kcal bruciate questa settimana' : 'kcal: imposta il peso')),
       h('div', { class: 'stat' }, h('b', null, `${unlocked.size}/${TROPHIES.length}`), h('span', null, 'trofei'))),
 
     due.length ? h('section', { class: 'stack' }, h('h2', null, 'In scadenza'),
@@ -49,6 +61,6 @@ export function renderToday(main, App) {
 
     next ? h('section', { class: 'stack' },
       h('div', { class: 'section-title' }, h('h2', null, 'Prossimo trofeo'), h('button', { class: 'link', onclick: () => App.go('altro/trofei') }, 'Tutti i trofei')),
-      trophyCard(next.t, false, next.p)) : null,
-  ));
+      h('div', { style: 'max-width:340px' }, trophyCard(next.t, false, next.p))) : null,
+  )));
 }

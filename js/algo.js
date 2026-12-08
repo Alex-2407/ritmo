@@ -1,15 +1,15 @@
 // Algoritmi: protocolli guidati con apprendimento (Thompson sampling), pausa ideale,
 // correlazioni, calorie, livelli Kegel, trofei e riepilogo settimanale.
-import { dayKey, parseDay, daysBetween, addDays, startOfWeek, round1 } from './util.js';
+import { dayKey, parseDay, daysBetween, addDays, startOfWeek, round1, fmtNum } from './util.js';
 
 // ---------- Protocolli della sessione guidata ----------
 export const PROTOCOLS = [
-  { id: 'breve', name: 'Breve', warmup: 3, cycles: 1, about: 'Riscaldamento corto e un solo ciclo. Per quando hai poco tempo.' },
-  { id: 'classico', name: 'Classico', warmup: 5, cycles: 2, about: 'Due cicli di avvicinamento e pausa: il punto di partenza.' },
-  { id: 'lungo', name: 'Lungo', warmup: 8, cycles: 3, about: 'Tre cicli: la tensione accumulata rende il finale più forte.' },
-  { id: 'maratona', name: 'Maratona', warmup: 10, cycles: 5, about: 'Cinque cicli. Richiede controllo, rende molto se lo hai.' },
-  { id: 'lento', name: 'Lento', warmup: 12, cycles: 2, about: 'Tocco leggero e metà velocità per tutto il tempo. Sensibilità al massimo.' },
-  { id: 'respiro', name: 'Respiro', warmup: 6, cycles: 3, about: 'Ritmo legato al respiro e pavimento pelvico rilassato in ogni pausa.' },
+  { id: 'breve', name: 'Breve', warmup: 3, cycles: 1, about: 'Riscaldamento corto e un solo stop prima di venire. Per quando hai dieci minuti.' },
+  { id: 'classico', name: 'Classico', warmup: 5, cycles: 2, about: 'Due stop prima di venire: il punto di partenza per imparare l\'edging.' },
+  { id: 'lungo', name: 'Lungo', warmup: 8, cycles: 3, about: 'Tre stop: la tensione accumulata rende l\'orgasmo più lungo e più forte.' },
+  { id: 'maratona', name: 'Maratona', warmup: 10, cycles: 5, about: 'Cinque stop. Serve controllo vero sull\'eiaculazione; se ce l\'hai, ripaga.' },
+  { id: 'lento', name: 'Lento', warmup: 12, cycles: 2, about: 'Presa leggera e metà velocità dall\'inizio alla fine. Il glande diventa sensibilissimo.' },
+  { id: 'respiro', name: 'Respiro', warmup: 6, cycles: 3, about: 'Ritmo legato al respiro e pavimento pelvico rilassato in ogni stop. Allena il controllo senza stringere.' },
 ];
 export const protocolById = id => PROTOCOLS.find(p => p.id === id);
 
@@ -97,13 +97,13 @@ export function pearson(xs, ys) {
 }
 const DIET = { deficit: -1, mantenimento: 0, surplus: 1 };
 export const FACTORS = [
-  { id: 'sleep', label: 'Ore di sonno', get: c => c.sleep },
-  { id: 'stress', label: 'Stress', get: c => c.stress },
-  { id: 'energy', label: 'Energia', get: c => c.energy },
-  { id: 'mood', label: 'Umore', get: c => c.mood },
-  { id: 'training', label: 'Allenamento', get: c => (c.training && c.training !== 'riposo' ? 1 : 0) },
-  { id: 'diet', label: 'Calorie (deficit → surplus)', get: c => DIET[c.diet] },
-  { id: 'alcohol', label: 'Alcol', get: c => (c.alcohol ? 1 : 0) },
+  { id: 'sleep', label: 'Il sonno', get: c => c.sleep },
+  { id: 'stress', label: 'Lo stress', get: c => c.stress },
+  { id: 'energy', label: 'L\'energia', get: c => c.energy },
+  { id: 'mood', label: 'L\'umore', get: c => c.mood },
+  { id: 'training', label: 'L\'allenamento', get: c => (c.training && c.training !== 'riposo' ? 1 : 0) },
+  { id: 'diet', label: 'Le calorie', get: c => DIET[c.diet] },
+  { id: 'alcohol', label: 'L\'alcol', get: c => (c.alcohol ? 1 : 0) },
 ];
 export const MIN_CORR_N = 10;
 export function correlations(checkins) {
@@ -208,16 +208,16 @@ export function healthDue(health, today = new Date()) {
 // ---------- Trofei ----------
 const cnt = n => x => Math.min(1, x / n);
 export const TROPHIES = [
-  { id: 'primo', name: 'Primo passo', desc: 'Registra la prima voce nel diario', p: c => cnt(1)(c.sessions.length) },
-  { id: 'dieci', name: 'Dieci voci', desc: 'Dieci voci nel diario', p: c => cnt(10)(c.sessions.length) },
-  { id: 'cinquanta', name: 'Archivio serio', desc: 'Cinquanta voci nel diario', p: c => cnt(50)(c.sessions.length) },
-  { id: 'guidato', name: 'Prima guida', desc: 'Completa una sessione guidata', p: c => cnt(1)(c.guided.length) },
-  { id: 'esploratore', name: 'Esploratore', desc: 'Prova tutti e sei i protocolli', p: c => cnt(PROTOCOLS.length)(new Set(c.guided.map(s => s.protocolId)).size) },
-  { id: 'controllo3', name: 'Mani salde', desc: 'Tre cicli di pausa nella stessa sessione', p: c => cnt(3)(Math.max(0, ...c.sessions.map(s => s.edgeCycles || 0))) },
-  { id: 'controllo5', name: 'Pieno controllo', desc: 'Cinque cicli di pausa nella stessa sessione', p: c => cnt(5)(Math.max(0, ...c.sessions.map(s => s.edgeCycles || 0))) },
-  { id: 'maratona', name: 'Senza fretta', desc: 'Una sessione di almeno 45 minuti', p: c => cnt(45)(Math.max(0, ...c.sessions.map(s => s.durationMin || 0))) },
-  { id: 'dieci-pieno', name: 'Dieci pieno', desc: 'Intensità 10 su 10', p: c => cnt(10)(Math.max(0, ...c.sessions.map(s => s.intensity || 0))) === 1 ? 1 : 0 },
-  { id: 'pausa', name: 'La pausa paga', desc: 'Intensità 8+ dopo almeno 3 giorni di pausa', p: c => withGaps(c.sessions).some(s => s.gap >= 3 && s.intensity >= 8) ? 1 : 0 },
+  { id: 'primo', name: 'Primo passo', desc: 'Registra la prima sessione', p: c => cnt(1)(c.sessions.length) },
+  { id: 'dieci', name: 'Dieci sessioni', desc: 'Dieci sessioni nel diario', p: c => cnt(10)(c.sessions.length) },
+  { id: 'cinquanta', name: 'Archivio serio', desc: 'Cinquanta sessioni nel diario', p: c => cnt(50)(c.sessions.length) },
+  { id: 'guidato', name: 'Primo edging', desc: 'Completa una sessione di edging guidata', p: c => cnt(1)(c.guided.length) },
+  { id: 'esploratore', name: 'Esploratore', desc: 'Prova tutti e sei i protocolli di edging', p: c => cnt(PROTOCOLS.length)(new Set(c.guided.map(s => s.protocolId)).size) },
+  { id: 'controllo3', name: 'Mani salde', desc: 'Fermati tre volte prima di venire nella stessa sessione', p: c => cnt(3)(Math.max(0, ...c.sessions.map(s => s.edgeCycles || 0))) },
+  { id: 'controllo5', name: 'Pieno controllo', desc: 'Fermati cinque volte prima di venire nella stessa sessione', p: c => cnt(5)(Math.max(0, ...c.sessions.map(s => s.edgeCycles || 0))) },
+  { id: 'maratona', name: 'Senza fretta', desc: 'Una sessione di almeno 45 minuti prima di venire', p: c => cnt(45)(Math.max(0, ...c.sessions.map(s => s.durationMin || 0))) },
+  { id: 'dieci-pieno', name: 'Dieci pieno', desc: 'Un orgasmo da 10 su 10', p: c => cnt(10)(Math.max(0, ...c.sessions.map(s => s.intensity || 0))) === 1 ? 1 : 0 },
+  { id: 'pausa', name: 'La pausa paga', desc: 'Orgasmo da 8 in su dopo almeno 3 giorni senza venire', p: c => withGaps(c.sessions).some(s => s.gap >= 3 && s.intensity >= 8) ? 1 : 0 },
   { id: 'checkin7', name: 'Una settimana di ascolto', desc: 'Check-in 7 giorni di fila', p: c => cnt(7)(c.checkinLongest) },
   { id: 'checkin30', name: 'Ti conosci', desc: 'Trenta check-in in totale', p: c => cnt(30)(c.checkins.length) },
   { id: 'kegel7', name: 'Base solida', desc: 'Kegel 7 giorni di fila', p: c => cnt(7)(c.kegelLongest) },
@@ -229,7 +229,7 @@ export const TROPHIES = [
   { id: 'provate5', name: 'Sperimentatore', desc: 'Prova cinque idee', p: c => cnt(5)(c.ideas.filter(i => i.status === 'provato' || i.status === 'preferito').length) },
   { id: 'preferito', name: 'Nuovo preferito', desc: 'Un\'idea provata diventa preferita', p: c => cnt(1)(c.ideas.filter(i => i.status === 'preferito').length) },
   { id: 'kcal1000', name: 'Mille calorie', desc: '1000 kcal stimate in totale', p: c => cnt(1000)(c.totalKcal) },
-  { id: 'analista', name: 'Analista', desc: 'Dieci check-in: si sbloccano le correlazioni', p: c => cnt(MIN_CORR_N)(c.checkins.length) },
+  { id: 'analista', name: 'Analista', desc: 'Dieci check-in: scopri cosa muove la tua voglia', p: c => cnt(MIN_CORR_N)(c.checkins.length) },
 ];
 
 // Restituisce i trofei appena sbloccati (da salvare con la data).
@@ -247,19 +247,19 @@ export function weeklyInsights(ctx) {
   const avg = xs => xs.length ? round1(xs.reduce((a, b) => a + b, 0) / xs.length) : null;
   const ai0 = avg(thisW.filter(s => s.intensity).map(s => s.intensity)), ai1 = avg(lastW.filter(s => s.intensity).map(s => s.intensity));
   if (thisW.length || lastW.length) {
-    let t = `Questa settimana ${thisW.length} ${thisW.length === 1 ? 'voce' : 'voci'}, la scorsa ${lastW.length}.`;
-    if (ai0 != null && ai1 != null) t += ` Intensità media ${ai0} contro ${ai1}.`;
+    let t = `Questa settimana ${thisW.length} ${thisW.length === 1 ? 'sessione' : 'sessioni'}, la scorsa ${lastW.length}.`;
+    if (ai0 != null && ai1 != null) t += ` Orgasmo medio ${fmtNum(ai0)} contro ${fmtNum(ai1)}.`;
     out.push(t);
   }
   const rest = restAnalysis(ctx.sessions);
-  if (rest.best) out.push(`La tua intensità media è più alta con ${rest.best.label} di pausa (${rest.best.avg} su ${rest.best.n} voci).`);
+  if (rest.best) out.push(`Vieni più forte con ${rest.best.label} di pausa tra una sessione e l\'altra: orgasmo medio ${fmtNum(rest.best.avg)} su ${rest.best.n} sessioni.`);
   const sug = suggestProtocol(ctx.guided);
   const top = sug.ranked[0];
-  if (ctx.guided.length >= 6 && top.n >= 2) out.push(`Il protocollo che rende di più finora è ${top.name}: media ${round1(top.mean)} su ${top.n} sessioni.`);
-  else if (sug.untried) out.push(`Hai ancora ${sug.untried} ${sug.untried === 1 ? 'protocollo' : 'protocolli'} da provare: servono anche quelli perché l'algoritmo ti conosca.`);
+  if (ctx.guided.length >= 6 && top.n >= 2) out.push(`Il protocollo di edging che ti fa venire più forte è ${top.name}: orgasmo medio ${fmtNum(round1(top.mean))} su ${top.n} sessioni.`);
+  else if (sug.untried) out.push(`Hai ancora ${sug.untried} ${sug.untried === 1 ? 'protocollo' : 'protocolli'} di edging da provare: l\'algoritmo ha bisogno anche di quelli per capire cosa funziona per te.`);
   const cors = correlations(ctx.checkins).filter(c => c.r != null && Math.abs(c.r) >= 0.3).sort((a, b) => Math.abs(b.r) - Math.abs(a.r));
-  if (cors[0]) out.push(`Il desiderio va ${cors[0].r > 0 ? 'di pari passo' : 'in direzione opposta'} con ${cors[0].label.toLowerCase()} (r = ${cors[0].r}).`);
-  else if (ctx.checkins.length < MIN_CORR_N) out.push(`Mancano ${MIN_CORR_N - ctx.checkins.length} check-in per vedere cosa influenza il tuo desiderio.`);
+  if (cors[0]) out.push(`La tua voglia ${cors[0].r > 0 ? 'sale' : 'scende'} quando sale ${cors[0].label.toLowerCase()} (r = ${String(cors[0].r).replace('.', ',')}).`);
+  else if (ctx.checkins.length < MIN_CORR_N) out.push(`Mancano ${MIN_CORR_N - ctx.checkins.length} check-in per vedere cosa muove la tua voglia.`);
   const due = healthDue(ctx.health).find(d => d.days <= 30);
   if (due) out.push(due.days < 0 ? `${due.title}: scaduto da ${-due.days} giorni.` : `${due.title}: tra ${due.days} giorni.`);
   return out;

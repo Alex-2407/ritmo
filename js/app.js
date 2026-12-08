@@ -1,6 +1,6 @@
 import * as V from './vault.js';
 import * as Sync from './sync.js';
-import { h, clear, toast, sheet, field } from './util.js';
+import { h, clear, toast, sheet, field, transition, fmtDay } from './util.js';
 import { icon, mark } from './icons.js';
 import { buildContext, evaluateTrophies, TROPHIES } from './algo.js';
 import { renderToday } from './v-today.js';
@@ -24,6 +24,9 @@ export const App = {
   go(path) { location.hash = '#/' + path; },
   route() { const p = (location.hash.replace(/^#\/?/, '') || 'oggi').split('/'); return { tab: p[0], sub: p[1] || null, arg: p[2] || null }; },
   refresh() { if (V.isUnlocked()) renderShell(); },
+  // Modalità discreta: nelle schermate che si vedono all\'apertura i titoli espliciti diventano neutri.
+  discreet: () => V.isUnlocked() && !!V.settings().discreet,
+  say: (explicit, neutral) => (App.discreet() ? neutral : explicit),
   askPass(reason) {
     return new Promise(res => {
       let done = false;
@@ -37,10 +40,13 @@ export const App = {
     });
   },
   async syncNow({ quiet } = {}) {
-    if (!(await Sync.configured())) { if (!quiet) toast('Configura prima la sincronizzazione in Altro → Sicurezza e sync.'); return; }
+    if (!(await Sync.configured())) { if (!quiet) toast('Configura prima la sincronizzazione in Altro → Impostazioni.'); return; }
     if (!navigator.onLine) { if (!quiet) toast('Sei offline: sincronizzo appena torna la rete.'); return; }
+    const btn = document.querySelector('[data-sync]');
+    btn?.classList.add('spin');
     try { await Sync.syncNow(App.askPass); if (!quiet) toast('Sincronizzato'); App.refresh(); }
     catch (e) { toast(`Sincronizzazione non riuscita. ${e.message}`, 'error'); }
+    finally { document.querySelector('[data-sync]')?.classList.remove('spin'); }
   },
 };
 
@@ -59,11 +65,12 @@ function renderLock() {
 function lockFrame(...children) {
   root.append(h('div', { class: 'lock' }, mark(), h('h1', null, 'Ritmo'), ...children));
 }
+const errLine = () => h('p', { class: 'err', role: 'alert' });
 
 function unlockView() {
   const pass = h('input', { type: 'password', autocomplete: 'current-password', name: 'password', placeholder: 'Passphrase', 'aria-label': 'Passphrase', required: true });
   const btn = h('button', { class: 'btn primary block' }, 'Sblocca');
-  const err = h('p', { class: 'small', style: 'color:var(--danger)', role: 'alert' });
+  const err = errLine();
   lockFrame(h('form', {
     onsubmit: async e => {
       e.preventDefault(); btn.disabled = true; btn.textContent = 'Sblocco…'; err.textContent = '';
@@ -80,16 +87,16 @@ function createView() {
   const p1 = h('input', { type: 'password', autocomplete: 'new-password', name: 'password', placeholder: 'Passphrase (almeno 12 caratteri)', 'aria-label': 'Nuova passphrase', required: true, minlength: 12 });
   const p2 = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'Ripeti la passphrase', 'aria-label': 'Ripeti la passphrase', required: true });
   const meterBar = h('i', { style: 'width:0' });
-  const meterTxt = h('p', { class: 'small muted' }, 'Una frase di 4–5 parole a caso è la scelta migliore.');
+  const meterTxt = h('p', { class: 'small muted' }, 'La scelta migliore è una frase di 4 o 5 parole a caso.');
   p1.addEventListener('input', () => {
     const b = strength(p1.value);
     meterBar.style.width = `${Math.min(100, b / 0.8)}%`;
     meterTxt.textContent = b < 50 ? 'Debole: allungala.' : b < 70 ? 'Discreta.' : 'Solida.';
   });
-  const err = h('p', { class: 'small', style: 'color:var(--danger)', role: 'alert' });
+  const err = errLine();
   const btn = h('button', { class: 'btn primary block' }, 'Crea archivio cifrato');
   lockFrame(
-    h('p', { class: 'muted' }, 'Tutto quello che scrivi resta cifrato sul dispositivo. Senza questa passphrase nessuno può leggerlo, nemmeno tu: salvala nel Portachiavi iCloud o in un gestore di password.'),
+    h('p', { class: 'lede' }, 'Il diario della tua vita sessuale: sessioni, edging, orgasmi, toy, fantasie. Resta cifrato su questo dispositivo e senza la passphrase non lo legge nessuno, nemmeno tu. Salvala nel Portachiavi iCloud o in un gestore di password.'),
     h('form', {
       onsubmit: async e => {
         e.preventDefault(); err.textContent = '';
@@ -112,7 +119,7 @@ function restoreView() {
   const repo = h('input', { type: 'text', value: 'ritmo-dati', autocapitalize: 'off', autocomplete: 'off' });
   const token = h('input', { type: 'password', autocomplete: 'off', placeholder: 'github_pat_…' });
   const pass = h('input', { type: 'password', autocomplete: 'current-password', name: 'password' });
-  const err = h('p', { class: 'small', style: 'color:var(--danger)', role: 'alert' });
+  const err = errLine();
   const btn = h('button', { class: 'btn primary block' }, 'Ripristina');
   lockFrame(h('form', {
     onsubmit: async e => {
@@ -130,37 +137,42 @@ function restoreView() {
   h('button', { type: 'button', class: 'link', onclick: renderLock }, 'Indietro')));
 }
 
-// ---------- Guscio dell'app ----------
+// ---------- Guscio dell\'app ----------
 let unsub = null;
 function afterUnlock(isNew) {
   unsub?.();
   unsub = V.onChange(onDataChange);
   if (!location.hash) location.hash = '#/oggi';
   renderShell();
-  if (isNew) setTimeout(() => toast('Archivio creato. Imposta il peso in Altro per le calorie.'), 300);
+  if (isNew) setTimeout(() => toast('Archivio creato. Imposta il peso in Altro → Impostazioni per le calorie.'), 300);
   App.syncNow({ quiet: true });
 }
 
+let lastTab = null;
 function renderShell() {
   const { tab } = App.route();
   const t = TABS.find(x => x.id === tab) || TABS[0];
+  const keepScroll = lastTab === location.hash ? scrollY : 0;
+  lastTab = location.hash;
   clear(root);
-  const main = h('main', { id: 'main' });
+  const main = h('main', { id: 'main', tabindex: '-1' });
   const title = h('h1', null, t.label);
+  const kicker = h('p', { class: 'kicker' }, t.id === 'oggi' ? fmtDay(new Date()) : '');
   const nav = h('nav', { class: 'tabbar', 'aria-label': 'Sezioni' }, h('div', { class: 'brand' }, 'Ritmo'),
     TABS.map(x => h('button', { class: 'tab', 'aria-current': x.id === t.id ? 'page' : null, onclick: () => App.go(x.id) }, icon(x.icon), x.label)));
   root.append(h('div', { class: 'shell' },
-    h('header', { class: 'topbar' }, title,
-      h('div', { class: 'row' },
-        h('button', { class: 'icon-btn', 'aria-label': 'Sincronizza', title: 'Sincronizza', onclick: () => App.syncNow() }, icon('sync')),
+    h('header', { class: 'topbar' }, kicker, title,
+      h('div', { class: 'tools' },
+        h('button', { class: 'icon-btn', 'data-sync': '', 'aria-label': 'Sincronizza', title: 'Sincronizza', onclick: () => App.syncNow() }, icon('sync')),
         h('button', { class: 'icon-btn', 'aria-label': 'Blocca', title: 'Blocca', onclick: () => doLock() }, icon('lock')))),
     main, nav));
-  const setTitle = s => { title.textContent = s; };
+  const setTitle = (s, k) => { title.textContent = s; title.classList.toggle('long', s.length > 9); if (k != null) kicker.textContent = k; };
   t.render(main, App, setTitle);
-  main.focus?.();
+  scrollTo(0, keepScroll);
 }
 
-window.addEventListener('hashchange', () => App.refresh());
+// Cambio di schermata con transizione; un semplice refresh dei dati no.
+window.addEventListener('hashchange', () => { if (V.isUnlocked()) transition(renderShell); });
 
 // ---------- Trofei e sync automatica dopo ogni modifica ----------
 let syncTimer = null, evaluating = false;

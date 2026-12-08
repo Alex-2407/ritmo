@@ -45,8 +45,8 @@ export function heatmap(sessions, weeks = 18) {
       const n = counts[k] || 0;
       const step = n === 0 ? 0 : Math.min(4, 1 + Math.floor((n - 1) * 3 / Math.max(1, max - 1 || 1)));
       svg.append(s('rect', {
-        x: left + w * (cell + gap), y: top + i * (cell + gap), width: cell, height: cell, rx: 3,
-        fill: `var(--seq-${step})`, 'data-tip': `${fmtDay(d)}: ${n} ${n === 1 ? 'voce' : 'voci'}`,
+        x: left + w * (cell + gap), y: top + i * (cell + gap), width: cell, height: cell, rx: 1,
+        fill: `var(--seq-${step})`, 'data-tip': `${fmtDay(d)}: ${n} ${n === 1 ? 'sessione' : 'sessioni'}`,
       }));
     }
   }
@@ -72,7 +72,7 @@ export function bars(values, { height = 150, unit = '' } = {}) {
   values.forEach((v, i) => {
     const x = left + i * slot + (slot - bw) / 2;
     const yy = y(v.value), hh = Math.max(0, H - bottom - yy);
-    if (hh > 0) svg.append(s('path', { d: roundedTop(x, yy, bw, hh, Math.min(4, bw / 2)), fill: 'var(--accent)' }));
+    if (hh > 0) svg.append(s('path', { d: roundedTop(x, yy, bw, hh, Math.min(4, bw / 2)), fill: 'var(--red)' }));
     svg.append(s('rect', { class: 'hit', x: left + i * slot, y: top, width: slot, height: H - top - bottom, 'data-tip': v.tip ?? `${v.label}: ${v.value}${unit}` }));
     if (v.showLabel) svg.append(s('text', { x: x + bw / 2, y: H - 6, 'text-anchor': 'middle' }, v.label));
   });
@@ -101,9 +101,9 @@ export function line(points, { min = 0, max = 10, height = 150 } = {}) {
   }
   let d = '', pen = false;
   points.forEach((p, i) => { if (p.value == null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${x(i)},${y(p.value)}`; pen = true; });
-  svg.append(s('path', { d, fill: 'none', stroke: 'var(--accent)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+  svg.append(s('path', { d, fill: 'none', stroke: 'var(--red)', 'stroke-width': 2.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
   points.forEach((p, i) => {
-    if (p.value != null) svg.append(s('circle', { cx: x(i), cy: y(p.value), r: 4, fill: 'var(--accent)', stroke: 'var(--panel)', 'stroke-width': 2 }));
+    if (p.value != null) svg.append(s('circle', { cx: x(i), cy: y(p.value), r: 4, fill: 'var(--red)', stroke: 'var(--bg)', 'stroke-width': 2 }));
     const w = (W - left) / Math.max(1, n);
     svg.append(s('rect', { class: 'hit', x: x(i) - w / 2, y: top, width: w, height: H - top - bottom, 'data-tip': p.tip ?? `${p.label}: ${p.value ?? 'nessun dato'}` }));
     if (p.showLabel) svg.append(s('text', { x: x(i), y: H - 6, 'text-anchor': 'middle' }, p.label));
@@ -115,7 +115,7 @@ export function line(points, { min = 0, max = 10, height = 150 } = {}) {
 export function diverging(rows) {
   const W = 340, rowH = 30, labelW = 150, H = rows.length * rowH + 6;
   const cx = labelW + (W - labelW) / 2, half = (W - labelW) / 2 - 30;
-  const svg = s('svg', { class: 'chart', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Correlazioni con il desiderio' });
+  const svg = s('svg', { class: 'chart', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Correlazioni con la voglia' });
   svg.append(s('line', { x1: cx, x2: cx, y1: 0, y2: H, stroke: 'var(--faint)', 'stroke-width': 1 }));
   rows.forEach((r, i) => {
     const yy = i * rowH + 6;
@@ -123,14 +123,14 @@ export function diverging(rows) {
     if (r.r == null) { svg.append(s('text', { x: cx + 6, y: yy + 15 }, r.flat ? 'sempre uguale' : `pochi dati (${r.n})`)); return; }
     const w = Math.abs(r.r) * half;
     const x0 = r.r >= 0 ? cx : cx - w;
-    svg.append(s('rect', { x: x0, y: yy + 4, width: Math.max(2, w), height: 16, rx: 3, fill: r.r >= 0 ? 'var(--div-pos)' : 'var(--div-neg)' }));
+    svg.append(s('rect', { x: x0, y: yy + 4, width: Math.max(2, w), height: 16, fill: r.r >= 0 ? 'var(--div-pos)' : 'var(--div-neg)' }));
     svg.append(s('text', { x: r.r >= 0 ? cx + w + 5 : cx - w - 5, y: yy + 16, 'text-anchor': r.r >= 0 ? 'start' : 'end' }, Math.abs(r.r) < 0.05 ? '0' : (r.r > 0 ? '+' : '') + r.r.toFixed(1).replace('.', ',')));
     svg.append(s('rect', { class: 'hit', x: labelW, y: yy, width: W - labelW, height: rowH, 'data-tip': `${r.label}: r = ${r.r.toFixed(2).replace('.', ',')} su ${r.n} giorni` }));
   });
   const wrap = withTip(svg);
   wrap.append(h('div', { class: 'legend' },
-    h('span', null, h('i', { style: 'background:var(--div-neg)' }), 'quando sale, il desiderio scende'),
-    h('span', null, h('i', { style: 'background:var(--div-pos)' }), 'quando sale, il desiderio sale')));
+    h('span', null, h('i', { style: 'background:var(--div-neg)' }), 'quando sale, la voglia scende'),
+    h('span', null, h('i', { style: 'background:var(--div-pos)' }), 'quando sale, la voglia sale')));
   return wrap;
 }
 
