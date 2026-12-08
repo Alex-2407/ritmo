@@ -1,5 +1,7 @@
-import { h, clear, uid, toast, confirmSheet, round1, fmtNum } from './util.js';
-import { PROTOCOLS, suggestProtocol, protocolById, restAnalysis, kegelLevel, kegelSteps, KEGEL_LEVELS } from './algo.js';
+import { h, clear, uid, toast, sheet, chips, confirmSheet, round1, fmtNum } from './util.js';
+import { PROTOCOLS, suggestProtocol, suggestPair, pairArms, techStats, protocolById, restAnalysis, kegelLevel, kegelSteps, KEGEL_LEVELS } from './algo.js';
+import { TECHNIQUES, GUIDED_TECHS, CATEGORIE, LIVELLI, techById, suggestableTechIds } from './techniques.js';
+import { icon } from './icons.js';
 import { openSessionForm } from './v-log.js';
 import { createRing } from './ring.js';
 
@@ -40,7 +42,7 @@ function runGuided(App, proto, tech = null) {
       h('span', { class: 'who' }, title),
       clock,
       h('button', { class: 'btn ghost small', onclick: stop }, 'Interrompi')),
-    h('div', { class: 'run-center', 'aria-live': 'polite' }, name, ring.el, text, extra, cyclesEl),
+    h('div', { class: 'run-center', 'aria-live': 'polite' }, name, ring.el, text, extra, tech ? h('button', { class: 'link small', style: 'min-height:32px;padding:0', onclick: () => techSheet(App, tech, { onUse: false }) }, `Passi: ${tech.nome.toLowerCase()}`) : null, cyclesEl),
     controls);
   document.body.append(el);
 
@@ -168,30 +170,117 @@ function runKegel(App, level) {
   draw();
 }
 
-export function renderGuide(main, App) {
+// ---------- Tecniche: scheda, scelta, catalogo ----------
+export function techSheet(App, t, { onUse } = {}) {
+  const ctx = App.ctx();
+  const st = techStats(ctx.sessions, [t])[0];
+  const close = sheet(t.nome, h('div', { class: 'stack' },
+    h('div', { class: 'row' },
+      h('span', { class: 'tag red' }, LIVELLI[t.livello]),
+      h('span', { class: 'tag' }, CATEGORIE.find(c => c.id === t.categoria)?.label),
+      t.durata !== '—' ? h('span', { class: 'tag' }, t.durata) : null),
+    h('p', { class: 'prose' }, t.about),
+    h('ol', { class: 'steps' }, t.passi.map(p => h('li', null, p))),
+    t.sicurezza ? h('div', { class: 'safety', role: 'note' }, h('strong', null, 'Sicurezza'), h('p', null, t.sicurezza)) : null,
+    h('p', { class: 'small faint' }, st.n ? `Usata ${st.n} ${st.n === 1 ? 'volta' : 'volte'}, orgasmo medio ${fmtNum(round1(st.mean))}.` : 'Non l\'hai ancora usata in una sessione.'),
+    t.guidata && onUse !== false ? h('button', { class: 'btn primary block', onclick: () => { close(); (onUse || (() => pickProtocol(App, t)))(); } }, 'Usala in un edging guidato') : null,
+  ), { wide: true });
+  return close;
+}
+
+// Dopo aver scelto un protocollo: con quale tecnica? Ordine per stima dell'algoritmo per questa coppia.
+function pickTechnique(App, proto) {
+  const ctx = App.ctx();
+  const arms = pairArms(ctx.guided, GUIDED_TECHS.map(t => t.id)).filter(a => a.protocolId === proto.id)
+    .map(a => ({ ...a, exp: 1 + 9 * a.a / (a.a + a.b) })).sort((x, y) => y.exp - x.exp);
+  const close = sheet(`${proto.name}: con quale tecnica?`, h('div', { class: 'stack' },
+    h('p', { class: 'small muted' }, 'Ordinate per l\'orgasmo che l\'algoritmo si aspetta con questo protocollo. Le coppie mai provate partono da quello che sa del protocollo e della tecnica presi da soli.'),
+    h('div', { class: 'list' }, arms.map(a => {
+      const t = techById(a.techId);
+      return h('button', { class: 'item', onclick: () => { close(); runGuided(App, proto, t); } },
+        h('div', null, t ? t.nome : 'Senza tecnica', h('div', { class: 'meta' }, t ? t.about : 'Solo il protocollo, come vuoi tu.')),
+        h('div', { class: 'big', title: 'orgasmo atteso', 'aria-label': `orgasmo atteso ${fmtNum(round1(a.exp))}` }, fmtNum(round1(a.exp))));
+    }))), { wide: true });
+}
+
+function pickProtocol(App, tech) {
+  const ctx = App.ctx();
+  const arms = pairArms(ctx.guided, [tech.id]).filter(a => a.techId === tech.id)
+    .map(a => ({ ...a, exp: 1 + 9 * a.a / (a.a + a.b) })).sort((x, y) => y.exp - x.exp);
+  const close = sheet(`${tech.nome}: quale protocollo?`, h('div', { class: 'list' }, arms.map(a => {
+    const p = protocolById(a.protocolId);
+    return h('button', { class: 'item', onclick: () => { close(); runGuided(App, p, tech); } },
+      h('div', null, p.name, h('div', { class: 'meta' }, `${p.warmup} min di riscaldamento, ${p.cycles} stop`)),
+      h('div', { class: 'big' }, fmtNum(round1(a.exp))));
+  })), { wide: true });
+}
+
+function renderTechniques(main, App, setTitle) {
+  setTitle('Tecniche');
+  const ctx = App.ctx();
+  const stats = Object.fromEntries(techStats(ctx.sessions, TECHNIQUES).map(t => [t.id, t]));
+  let cat = null;
+  const list = h('div', { class: 'list' });
+  const draw = () => {
+    clear(list);
+    for (const t of TECHNIQUES.filter(x => !cat || x.categoria === cat)) {
+      const st = stats[t.id];
+      list.append(h('button', { class: 'item', onclick: () => techSheet(App, t) },
+        h('div', null, h('span', { style: 'font-weight:640' }, t.nome), h('div', { class: 'meta' }, t.about)),
+        h('div', { class: 'stack', style: 'gap:4px;justify-items:end' },
+          h('span', { class: `tag ${t.livello === 'avanzato' ? 'red' : ''}` }, LIVELLI[t.livello]),
+          st.n ? h('span', { class: 'small faint' }, `${st.n}×, ${fmtNum(round1(st.mean))}`) : null)));
+    }
+  };
+  const filters = chips(CATEGORIE.map(c => c.label), [], { multi: false, onChange: v => { cat = CATEGORIE.find(c => c.label === v[0])?.id || null; draw(); } });
+  main.append(h('a', { class: 'back', href: '#/guida' }, icon('back'), 'Guida'),
+    h('div', { class: 'stack' },
+      h('p', { class: 'muted prose' }, 'Istruzioni concrete, passo per passo. Quelle abbinabili a un protocollo le trovi anche nella scelta della sessione guidata: dopo ogni sessione l\'algoritmo impara quale coppia ti fa venire più forte.'),
+      filters, list));
+  draw();
+}
+
+export function renderGuide(main, App, setTitle) {
+  if (App.route().sub === 'tecniche') return renderTechniques(main, App, setTitle);
   const ctx = App.ctx();
   const sug = suggestProtocol(ctx.guided);
+  const pair = suggestPair(ctx.guided, suggestableTechIds(ctx.sessions, ctx.toys)).pick;
+  const pProto = protocolById(pair.protocolId), pTech = techById(pair.techId);
   const rest = restAnalysis(ctx.sessions);
   const L = kegelLevel(ctx.kegel.length);
   const doneToday = ctx.kegel.some(k => new Date(k.date).toDateString() === new Date().toDateString());
 
   const protoList = h('div', { class: 'list' }, sug.ranked.map(p => h('button', {
-    class: `proto ${p.id === sug.pick.id ? 'suggested' : ''}`, onclick: () => runGuided(App, protocolById(p.id)),
+    class: 'proto', onclick: () => pickTechnique(App, protocolById(p.id)),
   },
   h('div', { class: 'stack', style: 'gap:6px' },
-    h('div', { class: 'row', style: 'gap:10px' }, h('h3', null, p.name), p.id === sug.pick.id ? h('span', { class: 'tag red' }, 'consigliato ora') : null),
+    h('h3', null, p.name),
     h('p', { class: 'small muted prose' }, p.about),
     h('p', { class: 'small faint' }, `${p.warmup} min di riscaldamento, ${p.cycles} stop prima di venire. ${p.n ? `Fatto ${p.n} ${p.n === 1 ? 'volta' : 'volte'}, orgasmo medio ${fmtNum(round1(p.mean))}.` : 'Mai provato.'}`)),
   h('div', { class: 'pct', title: 'Probabilità che sia il migliore per te' }, `${Math.round(p.pBest * 100)}%`),
   h('div', { class: 'pbar' }, h('i', { style: `width:${Math.round(p.pBest * 100)}%` })))));
 
+  const usedTechs = new Set(ctx.sessions.map(s => s.techniqueId).filter(Boolean));
   main.append(h('div', { class: 'stack-l' },
     h('section', { class: 'stack' },
-      h('p', { class: 'muted prose' }, 'Edging: ti porti vicino al punto di non ritorno, ti fermi, scendi e riparti. Più stop fai, più forte arriva l\'orgasmo alla fine. Dopo ogni sessione dai un voto all\'orgasmo: l\'algoritmo stima quale protocollo funziona meglio per te e ti propone quello da fare.'),
-      rest.best ? h('p', { class: 'small', style: 'border-left:2px solid var(--red);padding-left:12px' }, `Dal tuo diario: vieni più forte con ${rest.best.label} di pausa tra una sessione e l\'altra.`) : null),
+      h('button', { class: 'lead', onclick: () => runGuided(App, pProto, pTech) },
+        h('span', { class: 'k' }, App.say('Edging guidato, consigliato ora', 'Consigliato ora')),
+        h('strong', null, pProto.name),
+        h('span', { class: 'meta-row' },
+          h('span', null, pTech ? `con ${pTech.nome.toLowerCase()}` : 'senza tecnica specifica', h('br'), `${pProto.warmup} min di riscaldamento, ${pProto.cycles} stop`),
+          h('span', { class: 'go' }, 'Inizia'))),
+      pTech ? h('button', { class: 'link', style: 'justify-self:start', onclick: () => techSheet(App, pTech, { onUse: () => runGuided(App, pProto, pTech) }) }, `Come si fa: ${pTech.nome.toLowerCase()}`) : null,
+      h('p', { class: 'muted prose' }, 'Edging: ti porti vicino al punto di non ritorno, ti fermi, scendi e riparti. Più stop fai, più forte arriva l\'orgasmo alla fine. Dopo ogni sessione dai un voto all\'orgasmo: l\'algoritmo impara quale coppia di protocollo e tecnica funziona meglio per te e ti propone la prossima.'),
+      rest.best ? h('p', { class: 'small', style: 'border-left:2px solid var(--red);padding-left:12px' }, `Dal tuo diario: vieni più forte ${rest.best.phrase}.`) : null),
     h('section', { class: 'stack' },
-      h('div', { class: 'section-title' }, h('h2', null, App.say('Edging guidato', 'Sessione')), h('span', { class: 'small faint' }, 'probabilità che sia il migliore')),
+      h('div', { class: 'section-title' }, h('h2', null, 'Scegli tu'), h('span', { class: 'small faint' }, 'probabilità che sia il migliore')),
       protoList),
+    h('section', { class: 'stack' },
+      h('div', { class: 'rows' },
+        h('a', { href: '#/guida/tecniche' },
+          h('strong', null, 'Tecniche'),
+          h('span', { class: 'sub' }, `${TECHNIQUES.length} schede passo per passo, ${usedTechs.size} già provate`),
+          h('span', { class: 'side', 'aria-hidden': 'true' }, icon('next'))))),
     h('section', { class: 'stack' },
       h('div', { class: 'section-title' }, h('h2', null, 'Kegel'), h('span', { class: 'small faint' }, `livello ${L.lvl} di ${KEGEL_LEVELS.length}`)),
       h('p', { class: 'muted prose' }, 'Contrai il muscolo che usi per fermare la pipì, senza stringere glutei o addome, poi rilascialo del tutto. Alla fine il reverse Kegel: una spinta leggera verso il basso. Un pavimento pelvico forte e che sa rilassarsi dà erezioni più piene, più controllo sull\'eiaculazione e contrazioni più forti. Il livello sale ogni 7 allenamenti.'),

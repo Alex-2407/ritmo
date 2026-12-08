@@ -1,5 +1,6 @@
 import { h, dayKey, startOfWeek } from './util.js';
-import { suggestProtocol, weeklyInsights, healthDue, kcal, TROPHIES, kegelLevel } from './algo.js';
+import { suggestPair, weeklyInsights, healthDue, kcal, TROPHIES, kegelLevel, protocolById } from './algo.js';
+import { techById, suggestableTechIds } from './techniques.js';
 import { openSessionForm } from './v-log.js';
 import { runGuided, runKegel } from './v-guide.js';
 import { openCheckin, trophyCard } from './v-more.js';
@@ -13,7 +14,8 @@ export function renderToday(main, App) {
   const today = dayKey();
   const checkedIn = ctx.checkins.some(c => c.day === today);
   const kegelDone = ctx.kegel.some(k => dayKey(k.date) === today);
-  const sug = suggestProtocol(ctx.guided).pick;
+  const pair = suggestPair(ctx.guided, suggestableTechIds(ctx.sessions, ctx.toys)).pick;
+  const sug = protocolById(pair.protocolId), tech = techById(pair.techId);
   const kl = kegelLevel(ctx.kegel.length);
 
   const w0 = startOfWeek(new Date());
@@ -30,11 +32,11 @@ export function renderToday(main, App) {
   main.append(h('div', { class: 'today' },
     h('div', { class: 'today-main' },
       h('div', { class: 'quick' },
-        h('button', { class: 'lead', onclick: () => runGuided(App, sug) },
+        h('button', { class: 'lead', onclick: () => runGuided(App, sug, tech) },
           h('span', { class: 'k' }, App.say('Edging guidato, consigliato ora', 'Consigliato ora')),
           h('strong', null, sug.name),
           h('span', { class: 'meta-row' },
-            h('span', null, `${sug.warmup} min di riscaldamento, ${sug.cycles} stop`),
+            h('span', null, tech && !App.discreet() ? `con ${tech.nome.toLowerCase()}` : null, tech && !App.discreet() ? h('br') : null, `${sug.warmup} min di riscaldamento, ${sug.cycles} stop`),
             h('span', { class: 'go' }, 'Inizia'))),
         h('div', { class: 'rows' },
           row('Registra', App.say('Una sessione in pochi secondi', 'Una voce in pochi secondi'), icon('plus'), () => openSessionForm(App)),

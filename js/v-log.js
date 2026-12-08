@@ -1,5 +1,6 @@
 import { h, clear, uid, sheet, scale, chips, field, toast, fmtDay, fmtTime, dayKey, localInputValue, confirmSheet } from './util.js';
 import { kcal, protocolById } from './algo.js';
+import { TECHNIQUES, techById } from './techniques.js';
 
 export const STIMULI = ['Mani', 'Lubrificante', 'Giocattolo', 'Fantasia', 'Audio', 'Video', 'Doccia', 'Respirazione', 'Kegel durante'];
 const PROTECTION = ['nessuna', 'preservativo', 'altro'];
@@ -36,6 +37,8 @@ export function openSessionForm(App, existing, prefill = {}) {
   const satisfaction = scale('Soddisfazione', r.satisfaction);
   const cycles = h('input', { type: 'number', min: 0, max: 30, inputmode: 'numeric', value: r.edgeCycles || 0 });
   const stim = chips(STIMULI, r.stimuli || []);
+  const technique = h('select', null, h('option', { value: '' }, 'Nessuna in particolare'),
+    TECHNIQUES.map(t => h('option', { value: t.id, selected: t.id === r.techniqueId }, t.nome)));
   const partner = h('input', { type: 'text', value: r.partner || '', placeholder: 'Nome o iniziale (facoltativo)' });
   const protection = seg(PROTECTION.map(p => [p, p[0].toUpperCase() + p.slice(1)]), r.protection || 'preservativo');
   const notes = h('textarea', { placeholder: 'Cosa ti ha fatto venire forte, cosa cambiare la prossima volta' }, r.notes || '');
@@ -51,7 +54,7 @@ export function openSessionForm(App, existing, prefill = {}) {
       const rec = {
         ...r, kind: kind.get(), date: isNaN(d) ? new Date().toISOString() : d.toISOString(), durationMin: Math.max(1, Number(dur.value) || 1),
         pace: pace.get(), orgasm: orgasm.get(), intensity: orgasm.get() ? intensity.get() : null, satisfaction: satisfaction.get(),
-        edgeCycles: Number(cycles.value) || 0, stimuli: stim.get(), notes: notes.value.trim(),
+        edgeCycles: Number(cycles.value) || 0, stimuli: stim.get(), notes: notes.value.trim(), techniqueId: technique.value || null,
         partner: kind.get() === 'partner' ? partner.value.trim() : '', protection: kind.get() === 'partner' ? protection.get() : null,
       };
       await V.put('sessions', rec);
@@ -62,6 +65,7 @@ export function openSessionForm(App, existing, prefill = {}) {
   field('Come', kind), field('Quando', date),
   h('div', { class: 'grid2' }, field('Durata (minuti)', dur), field('Stop prima di venire', cycles)),
   h('p', { class: 'hint', style: 'margin-top:-6px' }, 'Le volte che ti sei fermato prima del punto di non ritorno (edging).'),
+  field('Tecnica', technique),
   field('Ritmo', pace), kcalOut,
   field('Sei venuto?', orgasm), intBox,
   field('Quanto ti è piaciuta nel complesso', satisfaction),
@@ -81,7 +85,7 @@ export function openSessionForm(App, existing, prefill = {}) {
 export function sessionItem(App, x) {
   const k = kcal(x, App.V.settings().weightKg);
   const proto = x.protocolId ? protocolById(x.protocolId)?.name : null;
-  const bits = [fmtTime(x.date), `${x.durationMin} min`, x.kind === 'partner' ? (x.partner || 'con partner') : null, proto ? `edging ${proto}` : null, x.edgeCycles ? `${x.edgeCycles} stop` : null, k ? `${k} kcal` : null].filter(Boolean);
+  const bits = [fmtTime(x.date), `${x.durationMin} min`, x.kind === 'partner' ? (x.partner || 'con partner') : null, proto ? `edging ${proto}` : null, x.techniqueId ? techById(x.techniqueId)?.nome.toLowerCase() : null, x.edgeCycles ? `${x.edgeCycles} stop` : null, k ? `${k} kcal` : null].filter(Boolean);
   return h('button', { class: 'item', onclick: () => openSessionForm(App, x) },
     h('div', null, h('div', null, x.orgasm === false ? 'Senza orgasmo' : `Orgasmo da ${x.intensity}`), h('div', { class: 'meta' }, bits.join(', '))),
     h('div', { class: `big ${x.satisfaction >= 8 ? 'hi' : ''}`, 'aria-label': `piacere complessivo ${x.satisfaction}` }, x.satisfaction ?? '–'));

@@ -15,7 +15,7 @@ def check(name, ok, info=''):
     if not ok: fails.append(name)
 
 SCREENS=[('oggi','oggi'),('diario','diario'),('guida','guida'),('statistiche','stats'),('altro','altro'),('altro/benessere','benessere'),
-         ('altro/salute','salute'),('altro/idee','idee'),('altro/trofei','trofei'),('altro/sicurezza','impostazioni')]
+         ('altro/salute','salute'),('altro/idee','idee'),('altro/trofei','trofei'),('altro/sicurezza','impostazioni'),('guida/tecniche','tecniche')]
 
 async def screens(p, suffix):
     for tab,fn in SCREENS:
@@ -62,10 +62,11 @@ async () => {
   const day = n => { const d=new Date(); d.setDate(d.getDate()-n); return d; };
   const key = d => d.toISOString().slice(0,10);
   const protos=['breve','classico','lungo','maratona','lento','respiro'];
+  const techs=['squeeze','start-stop',null,'dita','respiro-46'];
   for (let i=0;i<70;i++){
     const n = Math.floor(i*1.6 + Math.random()*1.5); const d=day(n); d.setHours([8,15,21,23][i%4], 10);
     const g = i%3===0;
-    await V.put('sessions',{id:'s'+i,kind:i%11===0?'partner':'solo',date:d.toISOString(),durationMin:10+(i*7)%40,pace:['calma','normale','intensa'][i%3],orgasm:i%13!==0,intensity:4+(i*5)%7,satisfaction:5+(i*3)%6,edgeCycles:g?(i%5):0,stimuli:['Mani','Lubrificante','Fantasia','Respirazione'].slice(0,1+i%4),notes:'',protocolId:g?protos[i%6]:undefined,partner:''});
+    await V.put('sessions',{id:'s'+i,kind:i%11===0?'partner':'solo',date:d.toISOString(),durationMin:10+(i*7)%40,pace:['calma','normale','intensa'][i%3],orgasm:i%13!==0,intensity:4+(i*5)%7,satisfaction:5+(i*3)%6,edgeCycles:g?(i%5):0,stimuli:['Mani','Lubrificante','Fantasia','Respirazione'].slice(0,1+i%4),notes:'',protocolId:g?protos[i%6]:undefined,techniqueId:g?techs[i%5]:undefined,partner:''});
   }
   for (let i=0;i<24;i++){ const k=key(day(i)); await V.put('checkins',{id:k,day:k,desire:Math.max(1,Math.min(10,Math.round(2+(5.5+(i%5)*0.5-5)*2+Math.random()*2-(i%2)))),energy:4+(i%6),mood:5+(i%4),stress:2+(i*3)%7,sleep:5.5+(i%5)*0.5,training:['pesi','riposo','cardio'][i%3],diet:i%2?'deficit':'mantenimento',alcohol:i%9===0,notes:''}); }
   for (let i=0;i<9;i++) await V.put('kegel',{id:'k'+i,date:day(i).toISOString(),level:1,durationSec:200});
@@ -73,6 +74,28 @@ async () => {
   await V.put('health',{id:'h2',type:'scadenza',title:'Preservativi',date:key(day(-20)),notes:''});
   await V.saveSettings({weightKg:84});
   return V.list('sessions').length;
+}
+"""
+
+# Controlli della logica (fase 2) eseguiti nel browser: catalogo e prior condiviso protocollo × tecnica.
+UNIT_ALGO = r"""
+async () => {
+  const A = await import('./js/algo.js'), T = await import('./js/techniques.js');
+  const out = [], ok = (n, c, i='') => out.push([n, !!c, String(i)]);
+  const ids = T.GUIDED_TECHS.map(t => t.id), cats = new Set(T.CATEGORIE.map(c => c.id));
+  ok('catalogo: almeno 17 tecniche complete', T.TECHNIQUES.length >= 17 && T.TECHNIQUES.every(t => t.id && t.nome && cats.has(t.categoria) && t.passi.length >= 3 && t.passi.length <= 6 && t.durata && T.LIVELLI[t.livello]), T.TECHNIQUES.length);
+  const need = ['start-stop','squeeze','edging-lungo','respiro-46','presa-piena','dita','rovesciata','lento-veloce','onde','frenulo-glande','lubrificanti','prostata','senza-mani','anello','rovinato','trattenuta','reverse-kegel'];
+  ok('catalogo: tutte le tecniche richieste', need.every(T.techById), need.filter(x => !T.techById(x)).join(','));
+  ok('prior neutro senza dati', A.pairArms([], ids).every(a => a.a === 1 && a.b === 1));
+  const S = [], mk = (p, t, i) => ({ protocolId: p, techniqueId: t, intensity: i });
+  for (let i = 0; i < 8; i++) S.push(mk('classico','squeeze',10), mk('lungo',null,6), mk('breve','dita',3));
+  const arms = A.pairArms(S, ids), g = (p, t) => arms.find(a => a.protocolId === p && a.techId === t), e = a => 1 + 9*a.a/(a.a+a.b);
+  ok('coppia mai provata eredita il prior', g('lungo','squeeze').n === 0 && e(g('lungo','squeeze')) > e(g('lungo','dita')) + 1, `${e(g('lungo','squeeze')).toFixed(2)} vs ${e(g('lungo','dita')).toFixed(2)}`);
+  ok('peso del prior limitato', arms.every(a => a.a + a.b - 2 - a.n <= A.PRIOR_MAX + 1e-9));
+  ok('consigli: niente avanzate né toy che non hai', !T.suggestableTechIds([], []).some(id => ['prostata','rovinato','anello','senza-mani'].includes(id))
+     && T.suggestableTechIds([], [{tipo:'anello'}]).includes('anello') && T.suggestableTechIds([{techniqueId:'prostata'}], []).includes('prostata'));
+  ok('i dati della coppia dominano', e(g('classico','squeeze')) > 8.5, e(g('classico','squeeze')).toFixed(2));
+  return out;
 }
 """
 
@@ -130,6 +153,32 @@ async def main():
         # kegel
         await p.click('.quick button:has-text("Kegel")'); await p.wait_for_timeout(1300)
         await p.screenshot(path=SHOTS+'19-kegel.png'); await p.click('.run >> text=Esci')
+        # ---- fase 2: tecniche e coppie protocollo × tecnica ----
+        for name, ok, info in await p.evaluate(UNIT_ALGO): check(name, ok, info)
+        await p.evaluate("location.hash='#/guida'"); await p.wait_for_timeout(400)
+        await p.click('.proto >> nth=0'); await p.wait_for_selector('.sheet'); await p.wait_for_timeout(400)
+        await p.screenshot(path=SHOTS+'22-scelta-tecnica.png')
+        await p.click('.sheet .item:has-text("Squeeze")'); await p.wait_for_selector('.run')
+        check('sessione guidata mostra la tecnica', 'squeeze' in (await p.inner_text('.run-top')).lower())
+        await p.click('.run >> text=Inizia il riscaldamento'); await p.click('.run >> text=Sono già duro, salta il resto')
+        await p.click('.lv-pad button[data-v="7"]'); await p.wait_for_timeout(300)
+        check('cue della tecnica in salita', 'glande' in (await p.inner_text('.run-center')).lower())
+        await p.click('.run .link:has-text("Passi")'); await p.wait_for_selector('.sheet .steps'); await p.wait_for_timeout(400)
+        await p.screenshot(path=SHOTS+'23-passi-in-sessione.png'); await p.keyboard.press('Escape'); await p.wait_for_timeout(300)
+        await p.click('.run .link:has-text("Vai al finale")'); await p.click('.run >> text=Fatto'); await p.wait_for_selector('.sheet select')
+        check('form precompilato con la tecnica', await p.eval_on_selector('.sheet select', 'e=>e.value') == 'squeeze')
+        await p.click('.sheet button:has-text("Salva sessione")'); await p.wait_for_timeout(500)
+        last = await vault(p, "V.list('sessions').sort((a,b)=>b.updatedAt-a.updatedAt)[0]")
+        check('sessione salvata con tecnica', last.get('techniqueId')=='squeeze' and bool(last.get('protocolId')), str(last.get('techniqueId')))
+        await p.evaluate("location.hash='#/guida/tecniche'"); await p.wait_for_timeout(400)
+        check('catalogo tecniche', await p.evaluate("document.querySelectorAll('main .item').length") >= 17)
+        await p.click('main .item:has-text("prostata")'); await p.wait_for_selector('.sheet .safety'); await p.wait_for_timeout(400)
+        await p.screenshot(path=SHOTS+'24-scheda-prostata.png', full_page=True)
+        check('scheda prostata con regole di sicurezza', 'unghie' in (await p.inner_text('.sheet .safety')).lower())
+        await p.keyboard.press('Escape'); await p.wait_for_timeout(300)
+        await p.click('main .chip:has-text("Toy")'); await p.wait_for_timeout(200)
+        check('filtro per categoria', await p.evaluate("[...document.querySelectorAll('main .item')].length") == 3)
+        await p.evaluate("location.hash='#/oggi'"); await p.wait_for_timeout(300)
         # lock/unlock
         await p.click('button[aria-label=Blocca]'); await p.wait_for_selector('text=Sblocca')
         await p.fill('input[type=password]','sbagliata'); await p.click('text=Sblocca'); await p.wait_for_timeout(1500)

@@ -52,16 +52,72 @@ export function suggestProtocol(sessions) {
   return { pick: arms[pick], ranked, untried };
 }
 
+// ---------- Coppie protocollo × tecnica, con prior condiviso ----------
+// Ogni coppia ha i propri dati, ma parte da un prior costruito con le statistiche del protocollo e della
+// tecnica presi da soli: così una coppia mai provata eredita quello che sappiamo delle sue due metà.
+// techId null = nessuna tecnica specifica ("libera").
+const FREE = null;
+export const PRIOR_MAX = 4; // peso massimo del prior, in osservazioni equivalenti
+
+function sums(sessions, pred) {
+  const rs = sessions.filter(s => s.intensity && pred(s)).map(reward);
+  return { n: rs.length, sum: rs.reduce((a, b) => a + b, 0) };
+}
+const postMean = ({ n, sum }) => (1 + sum) / (2 + n); // media della Beta(1+sum, 1+n-sum)
+
+export function pairArms(sessions, techIds) {
+  const tech = id => s => (s.techniqueId || null) === id;
+  const P = Object.fromEntries(PROTOCOLS.map(p => [p.id, sums(sessions, s => s.protocolId === p.id)]));
+  const T = new Map([FREE, ...techIds].map(t => [t, sums(sessions, tech(t))]));
+  const arms = [];
+  for (const p of PROTOCOLS) for (const t of [FREE, ...techIds]) {
+    const own = sums(sessions, s => s.protocolId === p.id && tech(t)(s));
+    const pp = P[p.id], tt = T.get(t);
+    // Media del prior: media pesata delle due medie marginali, ciascuna pesata coi propri dati.
+    const wp = pp.n + 1, wt = tt.n + 1;
+    const m = (postMean(pp) * wp + postMean(tt) * wt) / (wp + wt);
+    const k = Math.min(PRIOR_MAX, (pp.n + tt.n) / 2);
+    arms.push({
+      protocolId: p.id, techId: t, n: own.n,
+      a: 1 + k * m + own.sum, b: 1 + k * (1 - m) + own.n - own.sum,
+      mean: own.n ? 1 + 9 * own.sum / own.n : null, prior: 1 + 9 * m,
+    });
+  }
+  return arms;
+}
+
+export function suggestPair(sessions, techIds, { N = 600 } = {}) {
+  const arms = pairArms(sessions, techIds);
+  const wins = new Array(arms.length).fill(0);
+  for (let i = 0; i < N; i++) {
+    let best = 0, bv = -1;
+    arms.forEach((a, j) => { const v = beta(a.a, a.b); if (v > bv) { bv = v; best = j; } });
+    wins[best]++;
+  }
+  let pick = 0, pv = -1;
+  arms.forEach((a, j) => { const v = beta(a.a, a.b); if (v > pv) { pv = v; pick = j; } });
+  const ranked = arms.map((a, j) => ({ ...a, pBest: wins[j] / N, exp: 1 + 9 * a.a / (a.a + a.b) })).sort((x, y) => y.pBest - x.pBest || y.exp - x.exp);
+  return { pick: { ...arms[pick], pBest: wins[pick] / N }, ranked };
+}
+
+// Statistiche per tecnica, da sola.
+export function techStats(sessions, techs) {
+  return techs.map(t => {
+    const xs = sessions.filter(s => s.techniqueId === t.id && s.intensity).map(s => s.intensity);
+    return { ...t, n: xs.length, mean: xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null };
+  });
+}
+
 // ---------- Pausa ideale e orario ----------
 function withGaps(sessions) {
   const sorted = [...sessions].sort((a, b) => new Date(a.date) - new Date(b.date));
   return sorted.map((s, i) => ({ ...s, gap: i ? daysBetween(sorted[i - 1].date, s.date) : null }));
 }
 export const GAP_BUCKETS = [
-  { id: '0', label: 'stesso giorno', test: g => g === 0 },
-  { id: '1', label: '1 giorno', test: g => g === 1 },
-  { id: '2-3', label: '2–3 giorni', test: g => g >= 2 && g <= 3 },
-  { id: '4+', label: '4 o più', test: g => g >= 4 },
+  { id: '0', label: 'stesso giorno', phrase: 'quando lo rifai lo stesso giorno', test: g => g === 0 },
+  { id: '1', label: '1 giorno', phrase: 'con 1 giorno di pausa', test: g => g === 1 },
+  { id: '2-3', label: '2–3 giorni', phrase: 'con 2–3 giorni di pausa', test: g => g >= 2 && g <= 3 },
+  { id: '4+', label: '4 o più', phrase: 'con 4 o più giorni di pausa', test: g => g >= 4 },
 ];
 export function restAnalysis(sessions) {
   const g = withGaps(sessions).filter(s => s.gap != null && s.intensity);
@@ -252,7 +308,7 @@ export function weeklyInsights(ctx) {
     out.push(t);
   }
   const rest = restAnalysis(ctx.sessions);
-  if (rest.best) out.push(`Vieni più forte con ${rest.best.label} di pausa tra una sessione e l\'altra: orgasmo medio ${fmtNum(rest.best.avg)} su ${rest.best.n} sessioni.`);
+  if (rest.best) out.push(`Vieni più forte ${rest.best.phrase}: orgasmo medio ${fmtNum(rest.best.avg)} su ${rest.best.n} sessioni.`);
   const sug = suggestProtocol(ctx.guided);
   const top = sug.ranked[0];
   if (ctx.guided.length >= 6 && top.n >= 2) out.push(`Il protocollo di edging che ti fa venire più forte è ${top.name}: orgasmo medio ${fmtNum(round1(top.mean))} su ${top.n} sessioni.`);

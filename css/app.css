@@ -379,6 +379,15 @@ body.veiled #app, body.veiled .run, body.veiled .sheet-wrap { filter: blur(28px)
 .pbar { grid-column: 1 / -1; height: 3px; background: var(--s3); overflow: hidden; margin-top: 6px; }
 .pbar i { display: block; height: 100%; background: var(--red); }
 
+/* Schede tecnica */
+.steps { list-style: none; counter-reset: s; margin: 0; padding: 0; display: grid; border-top: 1px solid var(--line); }
+.steps li { counter-increment: s; display: grid; grid-template-columns: 2.4rem 1fr; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); max-width: 70ch; }
+.steps li::before { content: counter(s); font-family: var(--display); font-stretch: 62%; font-weight: 880; font-size: 2rem; line-height: .9; color: var(--red); }
+.safety { border-left: 3px solid var(--warn); background: var(--s2); padding: 14px 16px; display: grid; gap: 6px; max-width: 70ch; }
+.safety strong { color: var(--warn); font-weight: 700; }
+select { appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 20px) 50%, calc(100% - 14px) 50%; background-size: 6px 6px; background-repeat: no-repeat; padding-right: 40px; }
+select option { background: var(--s1); }
+
 /* Trofei */
 .trophies { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 3px; }
 .trophy { padding: 16px 14px; background: var(--s1); display: grid; gap: 6px; align-content: start; min-height: 150px; }
