@@ -1,0 +1,90 @@
+import { h, clear, addDays, startOfWeek, fmtDay, fmtMonth, round1 } from './util.js';
+import { kcal, timeAnalysis, restAnalysis, armStats, longestStreak } from './algo.js';
+import { heatmap, bars, line } from './charts.js';
+import { seg, STIMULI } from './v-log.js';
+import { dayKey } from './util.js';
+
+const RANGES = [['30', '30 giorni'], ['90', '90 giorni'], ['365', '12 mesi'], ['all', 'Tutto']];
+
+function periods(range, sessions) {
+  const now = new Date();
+  if (range === '30' || range === '90') {
+    const weeks = range === '30' ? 5 : 13;
+    const w0 = startOfWeek(now);
+    return Array.from({ length: weeks }, (_, i) => {
+      const a = addDays(w0, -7 * (weeks - 1 - i)), b = addDays(a, 7);
+      return { a, b, label: fmtDay(a).split(' ').slice(1).join(' '), long: `settimana dal ${fmtDay(a)}` };
+    });
+  }
+  const first = range === 'all' && sessions.length ? new Date(Math.min(...sessions.map(s => new Date(s.date)))) : addDays(now, -364);
+  const out = [];
+  let a = new Date(first.getFullYear(), first.getMonth(), 1);
+  while (a <= now) { const b = new Date(a.getFullYear(), a.getMonth() + 1, 1); out.push({ a, b, label: fmtMonth(a), long: fmtMonth(a) }); a = b; }
+  return out.slice(-24);
+}
+
+function table(head, rows) {
+  return h('table', { class: 'data' }, h('thead', null, h('tr', null, head.map((x, i) => h('th', { class: i ? 'num' : '' }, x)))),
+    h('tbody', null, rows.map(r => h('tr', null, r.map((x, i) => h('td', { class: i ? 'num' : '' }, x ?? '–'))))));
+}
+
+export function renderStats(main, App) {
+  const ctx = App.ctx();
+  let range = '90';
+  const body = h('div', { class: 'stack-l' });
+  const draw = () => {
+    clear(body);
+    const from = range === 'all' ? new Date(0) : addDays(new Date(), -Number(range));
+    const xs = ctx.sessions.filter(s => new Date(s.date) >= from);
+    if (!ctx.sessions.length) {
+      body.append(h('div', { class: 'empty' }, 'I numeri compaiono dopo le prime voci del diario.'));
+      return;
+    }
+    const days = range === 'all' ? Math.max(7, (Date.now() - Math.min(...ctx.sessions.map(s => +new Date(s.date)))) / 864e5) : Number(range);
+    const avg = f => { const v = xs.map(f).filter(x => x != null); return v.length ? round1(v.reduce((a, b) => a + b, 0) / v.length) : '–'; };
+    const totKcal = xs.reduce((a, s) => a + (kcal(s, ctx.weight) || 0), 0);
+    const per = periods(range, ctx.sessions);
+    const buckets = per.map(p => xs.filter(s => { const d = new Date(s.date); return d >= p.a && d < p.b; }));
+    const labelEvery = Math.ceil(per.length / 6);
+
+    body.append(
+      h('section', { class: 'stats' },
+        h('div', { class: 'stat' }, h('b', null, xs.length), h('span', null, 'voci')),
+        h('div', { class: 'stat' }, h('b', null, round1(xs.length / (days / 7))), h('span', null, 'a settimana')),
+        h('div', { class: 'stat' }, h('b', null, avg(s => s.intensity)), h('span', null, 'intensità media')),
+        h('div', { class: 'stat' }, h('b', null, avg(s => s.satisfaction)), h('span', null, 'soddisfazione media')),
+        h('div', { class: 'stat' }, h('b', null, avg(s => s.durationMin)), h('span', null, 'minuti in media')),
+        h('div', { class: 'stat' }, h('b', null, ctx.weight ? totKcal : '–'), h('span', null, ctx.weight ? 'kcal stimate' : 'kcal: manca il peso')),
+        h('div', { class: 'stat' }, h('b', null, longestStreak(ctx.sessions.map(s => dayKey(s.date)))), h('span', null, 'giorni consecutivi, record'))),
+
+      h('section', { class: 'stack' }, h('h2', null, 'Calendario'), heatmap(ctx.sessions)),
+
+      h('section', { class: 'stack' }, h('h2', null, 'Frequenza'),
+        bars(buckets.map((b, i) => ({ label: per[i].label, value: b.length, showLabel: i % labelEvery === 0, tip: `${per[i].long}: ${b.length} ${b.length === 1 ? 'voce' : 'voci'}` })))),
+
+      h('section', { class: 'stack' }, h('h2', null, 'Intensità media'),
+        line(buckets.map((b, i) => {
+          const v = b.filter(s => s.intensity).map(s => s.intensity);
+          const value = v.length ? round1(v.reduce((a, c) => a + c, 0) / v.length) : null;
+          return { label: per[i].label, value, showLabel: i % labelEvery === 0, tip: `${per[i].long}: ${value ?? 'nessun dato'}` };
+        }))),
+
+      h('section', { class: 'stack' }, h('h2', null, 'Protocolli guidati'),
+        table(['Protocollo', 'Volte', 'Intensità media'], armStats(ctx.guided).sort((a, b) => (b.mean || 0) - (a.mean || 0)).map(a => [a.name, a.n, a.mean ? round1(a.mean) : null]))),
+
+      h('section', { class: 'stack' }, h('h2', null, 'Pausa tra le sessioni'),
+        table(['Pausa', 'Voci', 'Intensità media'], restAnalysis(ctx.sessions).rows.map(r => [r.label, r.n, r.avg]))),
+
+      h('section', { class: 'stack' }, h('h2', null, 'Orario'),
+        table(['Momento', 'Voci', 'Intensità media'], timeAnalysis(xs).map(r => [r.label, r.n, r.avg]))),
+
+      h('section', { class: 'stack' }, h('h2', null, 'Cosa hai usato'),
+        table(['Elemento', 'Volte', 'Soddisfazione media'], STIMULI.map(st => {
+          const w = xs.filter(s => s.stimuli?.includes(st));
+          return [st, w.length, w.length ? round1(w.reduce((a, s) => a + (s.satisfaction || 0), 0) / w.length) : null];
+        }).filter(r => r[1] > 0).sort((a, b) => (b[2] || 0) - (a[2] || 0)))),
+    );
+  };
+  main.append(h('div', { class: 'stack' }, seg(RANGES, range, v => { range = v; draw(); }), body));
+  draw();
+}

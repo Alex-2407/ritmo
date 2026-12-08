@@ -1,0 +1,263 @@
+import { h, s, clear, uid, sheet, scale, chips, field, toast, confirmSheet, dayKey, parseDay, fmtDay, fmtDayLong, round1 } from './util.js';
+import { TROPHIES, healthDue, correlations, MIN_CORR_N } from './algo.js';
+import { seg } from './v-log.js';
+import { icon } from './icons.js';
+import { diverging } from './charts.js';
+
+const SUBS = [
+  { id: 'benessere', label: 'Benessere', about: 'Check-in quotidiani e cosa influenza il desiderio' },
+  { id: 'salute', label: 'Salute e prevenzione', about: 'Test, note per il medico, scadenze' },
+  { id: 'idee', label: 'Idee e obiettivi', about: 'Cose da provare, acquisti, preferiti' },
+  { id: 'trofei', label: 'Trofei', about: 'Traguardi sbloccati e quelli vicini' },
+  { id: 'sicurezza', label: 'Sicurezza e sync', about: 'Peso, blocco, passphrase, GitHub, backup' },
+];
+
+export function renderMore(main, App, setTitle) {
+  const { sub } = App.route();
+  const view = SUBS.find(x => x.id === sub);
+  if (!view) {
+    main.append(h('div', { class: 'list' }, SUBS.map(x => h('button', { class: 'item', onclick: () => App.go(`altro/${x.id}`) },
+      h('div', null, h('h3', null, x.label), h('div', { class: 'meta' }, x.about)), h('span', { class: 'faint', 'aria-hidden': 'true' }, '›')))));
+    return;
+  }
+  setTitle(view.label);
+  main.append(h('button', { class: 'link', style: 'margin-bottom:14px', onclick: () => App.go('altro') }, 'Indietro'));
+  ({ benessere, salute, idee, trofei, sicurezza })[view.id](main, App);
+}
+
+// ---------- Benessere ----------
+export function openCheckin(App, day = dayKey()) {
+  const V = App.V;
+  const ex = V.getRec('checkins', day);
+  const c = ex || { id: day, day, desire: 5, energy: 6, mood: 6, stress: 4, sleep: 7, training: 'riposo', diet: 'mantenimento', alcohol: false, notes: '' };
+  const date = h('input', { type: 'date', value: c.day, max: dayKey() });
+  const desire = scale('Desiderio', c.desire), energy = scale('Energia', c.energy), mood = scale('Umore', c.mood), stress = scale('Stress', c.stress);
+  const sleep = h('input', { type: 'number', step: 0.5, min: 0, max: 16, inputmode: 'decimal', value: c.sleep });
+  const training = seg([['riposo', 'Riposo'], ['pesi', 'Pesi'], ['cardio', 'Cardio'], ['entrambi', 'Entrambi']], c.training);
+  const diet = seg([['deficit', 'Deficit'], ['mantenimento', 'Mantenimento'], ['surplus', 'Surplus']], c.diet);
+  const alcohol = seg([[false, 'No'], [true, 'Sì']], !!c.alcohol);
+  const notes = h('input', { type: 'text', value: c.notes || '', placeholder: 'Facoltativo' });
+  const close = sheet('Check-in', h('form', {
+    class: 'stack', onsubmit: async e => {
+      e.preventDefault();
+      const d = date.value || dayKey();
+      if (d !== c.day && ex) await V.remove('checkins', c.day);
+      await V.put('checkins', { id: d, day: d, desire: desire.get(), energy: energy.get(), mood: mood.get(), stress: stress.get(), sleep: Number(sleep.value) || null, training: training.get(), diet: diet.get(), alcohol: alcohol.get(), notes: notes.value.trim() });
+      close(); toast('Check-in salvato'); App.refresh();
+    },
+  },
+  field('Giorno', date), field('Desiderio', desire), field('Energia', energy), field('Umore', mood), field('Stress', stress),
+  h('div', { class: 'grid2' }, field('Ore di sonno', sleep), field('Alcol', alcohol)),
+  field('Allenamento', training), field('Alimentazione', diet), field('Note', notes),
+  h('button', { class: 'btn primary block' }, 'Salva check-in')));
+}
+
+function benessere(main, App) {
+  const ctx = App.ctx();
+  const cors = correlations(ctx.checkins);
+  const list = h('div', { class: 'list' }, ctx.checkins.slice(0, 60).map(c => h('button', { class: 'item', onclick: () => openCheckin(App, c.day) },
+    h('div', null, fmtDay(parseDay(c.day)), h('div', { class: 'meta' }, `energia ${c.energy}, umore ${c.mood}, stress ${c.stress}, sonno ${c.sleep ?? '–'} h, ${c.training}, ${c.diet}${c.alcohol ? ', alcol' : ''}`)),
+    h('div', { class: 'big', 'aria-label': `desiderio ${c.desire}` }, c.desire))));
+  main.append(h('div', { class: 'stack-l' },
+    h('button', { class: 'btn primary block', onclick: () => openCheckin(App) }, 'Check-in di oggi'),
+    h('section', { class: 'stack' },
+      h('h2', null, 'Cosa muove il tuo desiderio'),
+      h('p', { class: 'small muted' }, ctx.checkins.length < MIN_CORR_N
+        ? `Le correlazioni compaiono dopo ${MIN_CORR_N} check-in (ne hai ${ctx.checkins.length}). Più giorni registri, più sono affidabili.`
+        : 'Correlazione tra ogni fattore e il desiderio dello stesso giorno, da -1 a +1. Sotto ±0,3 è un legame debole. Indica un legame, non per forza una causa.'),
+      diverging(cors)),
+    h('section', { class: 'stack' }, h('h2', null, 'Storico'), h('p', { class: 'small faint' }, 'Il numero a destra è il desiderio.'),
+      ctx.checkins.length ? list : h('div', { class: 'empty' }, 'Nessun check-in ancora.'))));
+}
+
+// ---------- Salute ----------
+const TEST_KINDS = ['Pannello IST completo', 'HIV', 'Clamidia e gonorrea', 'Sifilide', 'Epatiti', 'HPV', 'Visita andrologica'];
+function openHealth(App, ex, type = 'test') {
+  const V = App.V;
+  const r = ex || { id: uid(), type, title: '', date: dayKey(), result: 'in attesa', everyMonths: type === 'test' ? 12 : null, notes: '' };
+  const t = seg([['test', 'Test'], ['nota', 'Nota per il medico'], ['scadenza', 'Scadenza']], r.type, v => { r.type = v; testBox.hidden = v !== 'test'; });
+  const title = h('input', { type: 'text', value: r.title, required: true, placeholder: 'Es. Pannello IST completo, preservativi, domanda sul…' });
+  const quick = chips(TEST_KINDS, [], { multi: false, onChange: v => { if (v[0]) title.value = v[0]; } });
+  const date = h('input', { type: 'date', value: r.date });
+  const result = seg([['negativo', 'Negativo'], ['positivo', 'Positivo'], ['in attesa', 'In attesa']], r.result || 'in attesa');
+  const every = h('input', { type: 'number', min: 0, max: 60, inputmode: 'numeric', value: r.everyMonths ?? '' });
+  const notes = h('textarea', { placeholder: 'Dettagli, sintomi, domande da fare' }, r.notes || '');
+  const testBox = h('div', { class: 'stack', hidden: r.type !== 'test' }, quick, field('Esito', result), field('Ripeti ogni (mesi)', every, 'Lascia vuoto se non serve un promemoria'));
+  const close = sheet(ex ? 'Modifica' : 'Aggiungi', h('form', {
+    class: 'stack', onsubmit: async e => {
+      e.preventDefault();
+      await V.put('health', { ...r, type: t.get(), title: title.value.trim(), date: date.value, result: t.get() === 'test' ? result.get() : null, everyMonths: t.get() === 'test' && every.value ? Number(every.value) : null, notes: notes.value.trim() });
+      close(); toast('Salvato'); App.refresh();
+    },
+  },
+  ex ? null : field('Tipo', t), field('Titolo', title), testBox,
+  field(r.type === 'scadenza' ? 'Data di scadenza' : 'Data', date), field('Note', notes),
+  h('div', { class: 'row between' },
+    ex ? h('button', { type: 'button', class: 'btn danger', onclick: async () => { if (await confirmSheet('Eliminare?', 'Non si può annullare.', 'Elimina', { danger: true })) { await V.remove('health', r.id); close(); App.refresh(); } } }, 'Elimina') : h('span'),
+    h('button', { class: 'btn primary' }, 'Salva'))));
+}
+
+function salute(main, App) {
+  const ctx = App.ctx();
+  const due = healthDue(ctx.health);
+  const by = t => ctx.health.filter(x => x.type === t).sort((a, b) => b.date.localeCompare(a.date));
+  const block = (title, t, empty) => h('section', { class: 'stack' },
+    h('div', { class: 'section-title' }, h('h2', null, title), h('button', { class: 'btn small', onclick: () => openHealth(App, null, t) }, 'Aggiungi')),
+    by(t).length ? h('div', { class: 'list' }, by(t).map(x => h('button', { class: 'item', onclick: () => openHealth(App, x) },
+      h('div', null, x.title, h('div', { class: 'meta' }, [fmtDayLong(parseDay(x.date)), x.everyMonths ? `ogni ${x.everyMonths} mesi` : null, x.notes].filter(Boolean).join(', '))),
+      x.result ? h('span', { class: `tag ${x.result === 'negativo' ? 'good' : x.result === 'positivo' ? 'bad' : 'warn'}` }, x.result) : h('span')))) : h('div', { class: 'empty' }, empty));
+  main.append(h('div', { class: 'stack-l' },
+    due.length ? h('section', { class: 'stack' }, h('h2', null, 'Prossimi promemoria'),
+      h('ul', { class: 'insights' }, due.map(d => h('li', null, `${d.title}: ${d.days < 0 ? `scaduto da ${-d.days} giorni` : d.days === 0 ? 'oggi' : `${fmtDayLong(d.due)}, tra ${d.days} giorni`}`)))) : null,
+    block('Test', 'test', 'Nessun test registrato. Con l\'intervallo di ripetizione ricevi il promemoria in Oggi.'),
+    block('Note per il medico', 'nota', 'Annota qui sintomi o domande, così alla visita non dimentichi niente.'),
+    block('Scadenze', 'scadenza', 'Ad esempio la scadenza dei preservativi.'),
+    h('p', { class: 'small faint' }, 'Non sostituisce il parere di un medico. Per i test IST puoi rivolgerti al medico di base, ai consultori o ai centri per le malattie sessualmente trasmesse degli ospedali.')));
+}
+
+// ---------- Idee ----------
+const CATS = ['Tecnica', 'Accessorio', 'Acquisto', 'Coppia', 'Obiettivo', 'Altro'];
+const STATUS = [['da provare', 'Da provare'], ['provato', 'Provato'], ['preferito', 'Preferito'], ['scartato', 'Scartato']];
+const STARTERS = [
+  ['Sessione al buio, solo tatto', 'Tecnica'], ['Protocollo Lungo tre volte in una settimana', 'Obiettivo'],
+  ['Respirazione 4-6 per tutta la sessione', 'Tecnica'], ['Quattro giorni di pausa, poi confronto l\'intensità', 'Obiettivo'],
+  ['Lubrificante di qualità a base d\'acqua', 'Acquisto'], ['Doccia calda prima', 'Tecnica'],
+  ['Kegel ogni giorno per quattro settimane', 'Obiettivo'], ['Cambiare orario: mattina invece di sera', 'Tecnica'],
+];
+function openIdea(App, ex) {
+  const V = App.V;
+  const r = ex || { id: uid(), title: '', cat: 'Tecnica', status: 'da provare', rating: null, price: '', notes: '' };
+  const title = h('input', { type: 'text', value: r.title, required: true });
+  const cat = chips(CATS, [r.cat], { multi: false });
+  const status = seg(STATUS, r.status, v => { ratingBox.hidden = v === 'da provare'; });
+  const rating = scale('Voto', r.rating ?? 7);
+  const price = h('input', { type: 'text', value: r.price || '', placeholder: 'Es. 15 €' });
+  const notes = h('textarea', {}, r.notes || '');
+  const ratingBox = h('div', { hidden: r.status === 'da provare' }, field('Voto', rating));
+  const close = sheet(ex ? 'Modifica idea' : 'Nuova idea', h('form', {
+    class: 'stack', onsubmit: async e => {
+      e.preventDefault();
+      await V.put('ideas', { ...r, title: title.value.trim(), cat: cat.get()[0] || 'Altro', status: status.get(), rating: status.get() === 'da provare' ? null : rating.get(), price: price.value.trim(), notes: notes.value.trim() });
+      close(); toast('Idea salvata'); App.refresh();
+    },
+  },
+  field('Idea', title), field('Categoria', cat), field('Stato', status), ratingBox, field('Prezzo (se è un acquisto)', price), field('Note', notes),
+  h('div', { class: 'row between' },
+    ex ? h('button', { type: 'button', class: 'btn danger', onclick: async () => { await V.remove('ideas', r.id); close(); App.refresh(); } }, 'Elimina') : h('span'),
+    h('button', { class: 'btn primary' }, 'Salva'))));
+}
+function idee(main, App) {
+  const ctx = App.ctx();
+  const sections = STATUS.map(([st, label]) => {
+    const xs = ctx.ideas.filter(i => i.status === st).sort((a, b) => (b.rating || 0) - (a.rating || 0));
+    if (!xs.length) return null;
+    return h('section', { class: 'stack' }, h('h2', null, label),
+      h('div', { class: 'list' }, xs.map(i => h('button', { class: 'item', onclick: () => openIdea(App, i) },
+        h('div', null, i.title, h('div', { class: 'meta' }, [i.cat, i.price, i.notes].filter(Boolean).join(', '))),
+        i.rating ? h('div', { class: 'big' }, i.rating) : h('span')))));
+  });
+  main.append(h('div', { class: 'stack-l' },
+    h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: () => openIdea(App) }, 'Nuova idea'),
+      ctx.ideas.length ? null : h('button', { class: 'btn', onclick: async () => {
+        for (const [title, cat] of STARTERS) await App.V.put('ideas', { id: uid(), title, cat, status: 'da provare', rating: null, price: '', notes: '' });
+        App.refresh();
+      } }, 'Aggiungi idee di partenza')),
+    ...sections.filter(Boolean),
+    ctx.ideas.length ? null : h('div', { class: 'empty' }, 'Ancora nessuna idea. Quelle provate con voto alto salgono in cima.')));
+}
+
+// ---------- Trofei ----------
+export function trophyCard(t, on, p, date) {
+  return h('div', { class: `trophy ${on ? 'on' : ''}` }, icon('trophy'), h('b', null, t.name), h('span', null, t.desc),
+    on ? h('span', null, date ? `Sbloccato il ${fmtDayLong(date)}` : 'Sbloccato')
+      : h('div', { class: 'bar', style: 'width:100%' }, h('i', { style: `width:${Math.round((p || 0) * 100)}%` })));
+}
+function trofei(main, App) {
+  const ctx = App.ctx();
+  const got = Object.fromEntries(App.V.list('trophies').map(t => [t.id, t.unlockedAt]));
+  const sorted = [...TROPHIES].sort((a, b) => (!!got[b.id] - !!got[a.id]) || (b.p(ctx) - a.p(ctx)));
+  main.append(h('div', { class: 'stack' },
+    h('p', { class: 'muted' }, `${Object.keys(got).length} su ${TROPHIES.length} sbloccati.`),
+    h('div', { class: 'trophies' }, sorted.map(t => trophyCard(t, !!got[t.id], t.p(ctx), got[t.id])))));
+}
+
+// ---------- Sicurezza e sync ----------
+async function shareOrDownload(name, text) {
+  const file = new File([text], name, { type: 'application/json' });
+  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = h('a', { href: URL.createObjectURL(file), download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+async function sicurezza(main, App) {
+  const V = App.V;
+  const st = V.settings();
+  const local = await V.getLocal();
+  const sync = local.sync || { owner: 'Alex-2407', repo: 'ritmo-dati', path: 'data/vault.json', token: '' };
+
+  const weight = h('input', { type: 'number', min: 30, max: 250, step: 0.1, inputmode: 'decimal', value: st.weightKg ?? '' });
+  const lockMin = seg([[1, '1 min'], [3, '3 min'], [5, '5 min'], [15, '15 min']], st.autoLockMin || 3);
+  const owner = h('input', { type: 'text', value: sync.owner, autocapitalize: 'off' });
+  const repo = h('input', { type: 'text', value: sync.repo, autocapitalize: 'off' });
+  const token = h('input', { type: 'password', value: sync.token, autocomplete: 'off', placeholder: 'github_pat_…' });
+  const p1 = h('input', { type: 'password', autocomplete: 'new-password', minlength: 12 });
+  const p2 = h('input', { type: 'password', autocomplete: 'new-password' });
+  const fileIn = h('input', { type: 'file', accept: '.ritmo,.json,application/json', hidden: true, onchange: async () => {
+    const f = fileIn.files[0]; if (!f) return;
+    try {
+      const env = JSON.parse(await f.text());
+      if (env.app !== 'ritmo') throw new Error('Non è un backup di questa app.');
+      const pass = await App.askPass('Inserisci la passphrase con cui è stato creato il backup.');
+      if (!pass) return;
+      const k = await V.keyForEnvelope(env, pass).catch(() => { throw new Error('Passphrase errata.'); });
+      await V.mergeIn(await V.openEnvelope(env, k));
+      toast('Backup unito ai dati attuali'); App.refresh();
+    } catch (e) { toast(e.message, 'error'); } finally { fileIn.value = ''; }
+  } });
+
+  main.append(h('div', { class: 'stack-l' },
+    h('section', { class: 'panel stack' }, h('h2', null, 'Profilo'),
+      field('Peso (kg)', weight, 'Serve solo per stimare le calorie.'),
+      field('Blocco automatico dopo', lockMin),
+      h('button', { class: 'btn primary', onclick: async () => { await V.saveSettings({ weightKg: weight.value ? Number(weight.value) : null, autoLockMin: lockMin.get() }); toast('Salvato'); } }, 'Salva')),
+
+    h('section', { class: 'panel stack' }, h('h2', null, 'Sincronizzazione con GitHub'),
+      h('p', { class: 'small muted' }, 'Su GitHub va solo il file cifrato, in un repository privato separato dal codice. Il token resta su questo dispositivo, cifrato.'),
+      local.lastSync ? h('p', { class: 'small faint' }, `Ultima sincronizzazione: ${new Date(local.lastSync).toLocaleString('it')}`) : null,
+      h('div', { class: 'grid2' }, field('Utente', owner), field('Repository dati', repo)),
+      field('Token', token, 'Fine-grained, solo quel repository, permesso Contents: read and write.'),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn primary', onclick: async () => {
+          await V.setLocal({ ...(await V.getLocal()), sync: { owner: owner.value.trim(), repo: repo.value.trim(), path: 'data/vault.json', token: token.value.trim() } });
+          await App.syncNow();
+        } }, 'Salva e sincronizza'),
+        local.sync ? h('button', { class: 'btn ghost', onclick: async () => { const l = await V.getLocal(); delete l.sync; await V.setLocal(l); toast('Sincronizzazione disattivata su questo dispositivo'); App.refresh(); } }, 'Disattiva') : null)),
+
+    h('section', { class: 'panel stack' }, h('h2', null, 'Backup'),
+      h('p', { class: 'small muted' }, 'Il file di backup è cifrato con la tua passphrase attuale.'),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn', onclick: async () => shareOrDownload(`ritmo-backup-${dayKey()}.ritmo`, JSON.stringify(await V.envelope())) }, 'Esporta backup'),
+        h('button', { class: 'btn', onclick: () => fileIn.click() }, 'Importa backup'), fileIn)),
+
+    h('section', { class: 'panel stack' }, h('h2', null, 'Cambia passphrase'),
+      h('form', { class: 'stack', onsubmit: async e => {
+        e.preventDefault();
+        if (p1.value.length < 12) return toast('Almeno 12 caratteri.', 'error');
+        if (p1.value !== p2.value) return toast('Le due passphrase non coincidono.', 'error');
+        await V.changePassphrase(p1.value);
+        p1.value = p2.value = '';
+        toast('Passphrase cambiata. Sugli altri dispositivi ti verrà chiesta alla prossima sincronizzazione.');
+        App.syncNow({ quiet: true });
+      } },
+      h('input', { type: 'text', autocomplete: 'username', name: 'username', value: 'ritmo', hidden: true }),
+      field('Nuova passphrase', p1), field('Ripeti', p2), h('button', { class: 'btn' }, 'Cambia passphrase'))),
+
+    h('section', { class: 'panel stack' }, h('h2', null, 'Cancella da questo dispositivo'),
+      h('p', { class: 'small muted' }, 'Rimuove archivio e token da questo dispositivo. La copia cifrata su GitHub resta e puoi ripristinarla.'),
+      h('button', { class: 'btn danger', onclick: async () => {
+        if (await confirmSheet('Cancellare i dati da questo dispositivo?', 'Senza una copia su GitHub o un backup esportato, i dati andranno persi per sempre.', 'Cancella', { danger: true })) {
+          await V.wipeDevice(); location.hash = ''; location.reload();
+        }
+      } }, 'Cancella i dati locali'))));
+}

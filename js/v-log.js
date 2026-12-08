@@ -1,0 +1,115 @@
+import { h, clear, uid, sheet, scale, chips, field, toast, fmtDay, fmtTime, dayKey, localInputValue, confirmSheet } from './util.js';
+import { kcal, protocolById } from './algo.js';
+
+export const STIMULI = ['Mani', 'Lubrificante', 'Giocattolo', 'Fantasia', 'Audio', 'Video', 'Doccia', 'Respirazione', 'Kegel durante'];
+const PROTECTION = ['nessuna', 'preservativo', 'altro'];
+
+function seg(options, value, onChange) {
+  const wrap = h('div', { class: 'seg', role: 'group' });
+  const draw = () => {
+    clear(wrap);
+    for (const [v, label] of options) wrap.append(h('button', { type: 'button', 'aria-pressed': String(v === value), onclick: () => { value = v; draw(); onChange?.(v); } }, label));
+  };
+  draw();
+  wrap.get = () => value;
+  return wrap;
+}
+export { seg };
+
+// Form di una voce del diario. prefill arriva dalla sessione guidata.
+export function openSessionForm(App, existing, prefill = {}) {
+  const V = App.V;
+  const r = existing || { id: uid(), kind: 'solo', date: new Date().toISOString(), durationMin: 15, pace: 'normale', orgasm: true, intensity: 7, satisfaction: 7, edgeCycles: 0, stimuli: [], notes: '', ...prefill };
+  const weight = V.settings().weightKg;
+
+  const kcalOut = h('span', { class: 'hint' });
+  const updKcal = () => {
+    const k = kcal({ kind: kind.get(), pace: pace.get(), durationMin: Number(dur.value) }, weight);
+    kcalOut.textContent = k != null ? `≈ ${k} kcal stimate` : 'Imposta il peso in Altro per stimare le calorie.';
+  };
+  const kind = seg([['solo', 'Da solo'], ['partner', 'Con partner']], r.kind, () => { partnerBox.hidden = kind.get() !== 'partner'; updKcal(); });
+  const date = h('input', { type: 'datetime-local', value: localInputValue(r.date) });
+  const dur = h('input', { type: 'number', min: 1, max: 600, inputmode: 'numeric', value: r.durationMin, oninput: updKcal });
+  const pace = seg([['calma', 'Calma'], ['normale', 'Normale'], ['intensa', 'Intensa']], r.pace || 'normale', updKcal);
+  const orgasm = seg([[true, 'Sì'], [false, 'No']], r.orgasm !== false, v => { intBox.hidden = !v; });
+  const intensity = scale('Intensità', r.intensity);
+  const satisfaction = scale('Soddisfazione', r.satisfaction);
+  const cycles = h('input', { type: 'number', min: 0, max: 30, inputmode: 'numeric', value: r.edgeCycles || 0 });
+  const stim = chips(STIMULI, r.stimuli || []);
+  const partner = h('input', { type: 'text', value: r.partner || '', placeholder: 'Nome o iniziale (facoltativo)' });
+  const protection = seg(PROTECTION.map(p => [p, p[0].toUpperCase() + p.slice(1)]), r.protection || 'preservativo');
+  const notes = h('textarea', { placeholder: 'Cosa ha funzionato, cosa cambiare la prossima volta' }, r.notes || '');
+  const partnerBox = h('div', { class: 'stack', hidden: r.kind !== 'partner' }, field('Partner', partner), field('Protezione', protection));
+  const intBox = h('div', { class: 'stack', hidden: r.orgasm === false }, field('Intensità dell\'orgasmo', intensity));
+  updKcal();
+
+  const proto = r.protocolId ? protocolById(r.protocolId) : null;
+  const body = h('form', {
+    class: 'stack', onsubmit: async e => {
+      e.preventDefault();
+      const d = new Date(date.value);
+      const rec = {
+        ...r, kind: kind.get(), date: isNaN(d) ? new Date().toISOString() : d.toISOString(), durationMin: Math.max(1, Number(dur.value) || 1),
+        pace: pace.get(), orgasm: orgasm.get(), intensity: orgasm.get() ? intensity.get() : null, satisfaction: satisfaction.get(),
+        edgeCycles: Number(cycles.value) || 0, stimuli: stim.get(), notes: notes.value.trim(),
+        partner: kind.get() === 'partner' ? partner.value.trim() : '', protection: kind.get() === 'partner' ? protection.get() : null,
+      };
+      await V.put('sessions', rec);
+      close(); toast(existing ? 'Voce aggiornata' : 'Voce salvata'); App.refresh();
+    },
+  },
+  proto ? h('p', { class: 'tag' }, `Sessione guidata: ${proto.name}`) : null,
+  field('Tipo', kind), field('Quando', date),
+  h('div', { class: 'grid2' }, field('Durata (minuti)', dur), field('Cicli di pausa', cycles, 'Le volte che ti sei fermato prima del punto di non ritorno')),
+  field('Ritmo', pace), kcalOut,
+  field('Orgasmo', orgasm), intBox,
+  field('Soddisfazione complessiva', satisfaction),
+  field('Cosa hai usato', stim),
+  partnerBox,
+  field('Note', notes),
+  h('div', { class: 'row between' },
+    existing ? h('button', { type: 'button', class: 'btn danger', onclick: async () => {
+      if (await confirmSheet('Eliminare questa voce?', 'La voce sparisce anche dagli altri dispositivi alla prossima sincronizzazione.', 'Elimina', { danger: true })) {
+        await V.remove('sessions', r.id); close(); toast('Voce eliminata'); App.refresh();
+      }
+    } }, 'Elimina') : h('span'),
+    h('button', { class: 'btn primary' }, existing ? 'Salva modifiche' : 'Salva voce')));
+  const close = sheet(existing ? 'Modifica voce' : 'Nuova voce', body);
+}
+
+export function sessionItem(App, x) {
+  const k = kcal(x, App.V.settings().weightKg);
+  const proto = x.protocolId ? protocolById(x.protocolId)?.name : null;
+  const bits = [fmtTime(x.date), `${x.durationMin} min`, x.kind === 'partner' ? (x.partner || 'con partner') : null, proto ? `guida ${proto}` : null, x.edgeCycles ? `${x.edgeCycles} cicli` : null, k ? `${k} kcal` : null].filter(Boolean);
+  return h('button', { class: 'item', onclick: () => openSessionForm(App, x) },
+    h('div', null, h('div', null, x.orgasm === false ? 'Senza orgasmo' : `Intensità ${x.intensity}`), h('div', { class: 'meta' }, bits.join(', '))),
+    h('div', { class: 'big', 'aria-label': `soddisfazione ${x.satisfaction}` }, x.satisfaction ?? '–'));
+}
+
+export function renderLog(main, App) {
+  const ctx = App.ctx();
+  let filter = 'tutto';
+  const listBox = h('div', { class: 'list' });
+  const draw = () => {
+    clear(listBox);
+    const xs = ctx.sessions.filter(x => filter === 'tutto' || x.kind === filter);
+    if (!xs.length) {
+      listBox.append(h('div', { class: 'empty' }, h('p', null, 'Ancora nessuna voce. Registrane una ora oppure prova una sessione guidata.'),
+        h('button', { class: 'btn primary', onclick: () => openSessionForm(App) }, 'Registra una voce')));
+      return;
+    }
+    let last = '';
+    for (const x of xs) {
+      const k = dayKey(x.date);
+      if (k !== last) { listBox.append(h('div', { class: 'day-head' }, fmtDay(x.date))); last = k; }
+      listBox.append(sessionItem(App, x));
+    }
+  };
+  main.append(h('div', { class: 'stack' },
+    h('div', { class: 'row between' },
+      seg([['tutto', 'Tutto'], ['solo', 'Da solo'], ['partner', 'Partner']], filter, v => { filter = v; draw(); }),
+      h('button', { class: 'btn primary small', onclick: () => openSessionForm(App) }, 'Nuova voce')),
+    h('p', { class: 'small faint' }, 'Il numero a destra è la soddisfazione complessiva.'),
+    listBox));
+  draw();
+}

@@ -1,0 +1,135 @@
+// Piccole utilità DOM e formattazione. Tutto il testo utente passa da text node: niente innerHTML con dati.
+
+export function h(tag, attrs, ...children) {
+  const el = tag === 'svg' || attrs?.svg ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false || k === 'svg') continue;
+      if (k === 'class') el.setAttribute('class', v);
+      else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+      else if (k === 'value' && 'value' in el) el.value = v;
+      else if (k === 'checked') el.checked = !!v;
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+  }
+  append(el, children);
+  return el;
+}
+
+export function s(tag, attrs, ...children) {
+  return h(tag, { ...(attrs || {}), svg: true }, ...children);
+}
+
+function append(el, children) {
+  for (const c of children.flat(Infinity)) {
+    if (c == null || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+}
+
+export function clear(el) { while (el.firstChild) el.firstChild.remove(); return el; }
+
+export const uid = () => {
+  const b = crypto.getRandomValues(new Uint8Array(9));
+  return Array.from(b, x => x.toString(36).padStart(2, '0')).join('').slice(0, 14);
+};
+
+export const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+export const round1 = x => Math.round(x * 10) / 10;
+
+const MESI = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
+const GIORNI = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
+
+export function dayKey(d = new Date()) {
+  const x = new Date(d);
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+}
+export function parseDay(k) { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); }
+export function fmtDay(d) { const x = new Date(d); return `${GIORNI[x.getDay()]} ${x.getDate()} ${MESI[x.getMonth()]}`; }
+export function fmtDayLong(d) { const x = new Date(d); return `${x.getDate()} ${MESI[x.getMonth()]} ${x.getFullYear()}`; }
+export function fmtTime(d) { const x = new Date(d); return `${String(x.getHours()).padStart(2, '0')}:${String(x.getMinutes()).padStart(2, '0')}`; }
+export function fmtMonth(d) { const x = new Date(d); return `${MESI[x.getMonth()]} ${String(x.getFullYear()).slice(2)}`; }
+export function daysBetween(a, b) { return Math.round((parseDay(dayKey(b)) - parseDay(dayKey(a))) / 864e5); }
+export function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
+export function startOfWeek(d) { const x = parseDay(dayKey(d)); const wd = (x.getDay() + 6) % 7; return addDays(x, -wd); }
+export function localInputValue(d = new Date()) {
+  const x = new Date(d); x.setMinutes(x.getMinutes() - x.getTimezoneOffset());
+  return x.toISOString().slice(0, 16);
+}
+
+export function toast(msg, kind = '') {
+  const host = document.getElementById('toasts');
+  const t = h('div', { class: `toast ${kind}`, role: 'status' }, msg);
+  host.append(t);
+  while (host.children.length > 3) host.firstChild.remove();
+  setTimeout(() => t.classList.add('out'), 2600);
+  setTimeout(() => t.remove(), 3100);
+}
+
+// Pannello modale dal basso. Restituisce una funzione per chiuderlo.
+export function sheet(title, body, { onClose, wide } = {}) {
+  const prev = document.activeElement;
+  const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); onClose?.(); prev?.focus?.(); };
+  const onKey = e => { if (e.key === 'Escape') close(); };
+  const panel = h('div', { class: `sheet ${wide ? 'wide' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+    h('div', { class: 'sheet-head' },
+      h('h2', null, title),
+      h('button', { class: 'icon-btn', 'aria-label': 'Chiudi', onclick: close }, '×')),
+    body);
+  const wrap = h('div', { class: 'sheet-wrap', onclick: e => { if (e.target === wrap) close(); } }, panel);
+  document.body.append(wrap);
+  document.addEventListener('keydown', onKey);
+  setTimeout(() => panel.querySelector('input,select,textarea,button:not(.icon-btn)')?.focus(), 30);
+  return close;
+}
+
+export function confirmSheet(title, text, actionLabel, { danger } = {}) {
+  return new Promise(res => {
+    let done = false;
+    const close = sheet(title, h('div', { class: 'stack' },
+      h('p', null, text),
+      h('div', { class: 'row end' },
+        h('button', { class: 'btn ghost', onclick: () => { done = true; close(); res(false); } }, 'Annulla'),
+        h('button', { class: `btn ${danger ? 'danger' : 'primary'}`, onclick: () => { done = true; close(); res(true); } }, actionLabel))),
+      { onClose: () => { if (!done) res(false); } });
+  });
+}
+
+// Selettore 1–10 a pulsanti, più veloce di uno slider col pollice.
+export function scale(name, value, { min = 1, max = 10, onChange } = {}) {
+  const wrap = h('div', { class: 'scale', role: 'radiogroup' });
+  const set = v => {
+    value = v;
+    wrap.querySelectorAll('button').forEach(b => b.setAttribute('aria-checked', String(Number(b.dataset.v) === v)));
+    onChange?.(v);
+  };
+  for (let i = min; i <= max; i++) {
+    wrap.append(h('button', { type: 'button', role: 'radio', 'data-v': i, 'aria-checked': String(i === value), 'aria-label': `${name} ${i}`, onclick: () => set(i) }, i));
+  }
+  wrap.get = () => value;
+  return wrap;
+}
+
+export function chips(options, selected = [], { multi = true, onChange } = {}) {
+  const sel = new Set(selected);
+  const wrap = h('div', { class: 'chips' });
+  const render = () => {
+    clear(wrap);
+    for (const o of options) {
+      const on = sel.has(o);
+      wrap.append(h('button', {
+        type: 'button', class: 'chip', 'aria-pressed': String(on), onclick: () => {
+          if (multi) { on ? sel.delete(o) : sel.add(o); } else { sel.clear(); if (!on) sel.add(o); }
+          render(); onChange?.([...sel]);
+        }
+      }, o));
+    }
+  };
+  render();
+  wrap.get = () => [...sel];
+  return wrap;
+}
+
+export function field(label, control, hint) {
+  return h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), control, hint ? h('span', { class: 'hint' }, hint) : null);
+}
