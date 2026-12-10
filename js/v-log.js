@@ -1,5 +1,5 @@
 import { h, clear, uid, sheet, scale, chips, field, toast, fmtDay, fmtTime, dayKey, localInputValue, confirmSheet } from './util.js';
-import { kcal, protocolById } from './algo.js';
+import { kcal, protocolById, quickDefaults } from './algo.js';
 import { TECHNIQUES, techById } from './techniques.js';
 
 // "Giocattolo" non c'è più tra le scelte (ora ci sono i Toy veri), ma le voci v1 che lo contengono restano valide.
@@ -76,6 +76,8 @@ export function openSessionForm(App, existing, prefill = {}) {
   const intBox = h('div', { class: 'stack', hidden: r.orgasm === false }, field('Intensità dell\'orgasmo', intensity),
     field('Quantità di sperma', quantity, 'Facoltativo, a occhio.'),
     field('Tempo di recupero percepito', recovery, 'Facoltativo: dopo quanto torneresti ad avere voglia ed erezione piena.'));
+  const erection = seg([[null, '–'], [1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']], r.erection ?? null);
+  const accident = seg([[false, 'No'], [true, 'Sì']], !!r.accident);
   updKcal();
 
   const proto = r.protocolId ? protocolById(r.protocolId) : null;
@@ -90,6 +92,7 @@ export function openSessionForm(App, existing, prefill = {}) {
         partner: kind.get() === 'partner' ? partner.value.trim() : '', protection: kind.get() === 'partner' ? protection.get() : null,
         toyIds: toys.get(), libraryIds: content.get(), fantasyIds: fantasy.get(),
         quantity: orgasm.get() ? quantity.get() : null, recovery: orgasm.get() ? recovery.get() : null,
+        erection: erection.get(), accident: proto ? accident.get() : false, quick: false,
       };
       await V.put('sessions', rec);
       // I contenuti collegati ora contano come usati (solo quelli aggiunti adesso, per non contare due volte).
@@ -107,6 +110,8 @@ export function openSessionForm(App, existing, prefill = {}) {
   field('Tecnica', technique),
   field('Ritmo', pace), kcalOut,
   field('Sei venuto?', orgasm), intBox,
+  proto ? field('Sei venuto prima di volerlo?', accident, 'Se succede spesso, la sessione guidata ti ferma un livello prima.') : null,
+  field('Erezione', erection, 'Facoltativo. 1 = fatica a restare duro, 5 = durissimo per tutta la sessione.'),
   field('Quanto ti è piaciuta nel complesso', satisfaction),
   field('Toy usati', toys),
   field('Contenuto usato', content),
@@ -127,7 +132,7 @@ export function openSessionForm(App, existing, prefill = {}) {
 export function sessionItem(App, x) {
   const k = kcal(x, App.V.settings().weightKg);
   const proto = x.protocolId ? protocolById(x.protocolId)?.name : null;
-  const bits = [fmtTime(x.date), `${x.durationMin} min`, x.kind === 'partner' ? (x.partner || 'con partner') : null, proto ? `edging ${proto}` : null, x.techniqueId ? techById(x.techniqueId)?.nome.toLowerCase() : null,
+  const bits = [x.quick ? 'voce rapida, da completare' : null, fmtTime(x.date), `${x.durationMin} min`, x.kind === 'partner' ? (x.partner || 'con partner') : null, proto ? `edging ${proto}` : null, x.techniqueId ? techById(x.techniqueId)?.nome.toLowerCase() : null,
     ...(x.toyIds || []).map(id => App.V.getRec('toys', id)?.nome).filter(Boolean), x.edgeCycles ? `${x.edgeCycles} stop` : null, k ? `${k} kcal` : null].filter(Boolean);
   return h('button', { class: 'item', onclick: () => openSessionForm(App, x) },
     h('div', null, h('div', null, x.orgasm === false ? 'Senza orgasmo' : `Orgasmo da ${x.intensity}`), h('div', { class: 'meta' }, bits.join(', '))),
@@ -160,4 +165,15 @@ export function renderLog(main, App) {
     h('p', { class: 'small faint' }, 'Il numero a destra è quanto ti è piaciuta nel complesso.'),
     listBox));
   draw();
+}
+
+// Voce rapida: un tocco da Oggi, valori tipici delle ultime sessioni. Resta segnata "da completare" finché non la apri e salvi.
+export async function quickLog(App) {
+  const d = quickDefaults(App.ctx().sessions);
+  const rec = await App.V.put('sessions', {
+    id: uid(), kind: 'solo', date: new Date().toISOString(), durationMin: d.durationMin, pace: d.pace, orgasm: true,
+    intensity: d.intensity, satisfaction: d.satisfaction, edgeCycles: 0, stimuli: [], notes: '', quick: true,
+  });
+  App.refresh();
+  toast(d.n ? `Salvata: ${d.durationMin} min, orgasmo da ${d.intensity}` : 'Salvata con valori standard', '', { label: 'Completa', fn: () => openSessionForm(App, rec) });
 }

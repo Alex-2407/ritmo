@@ -444,3 +444,13 @@ table.data td.num, table.data th.num { text-align: right; }
   .lock .pulse path { stroke-dashoffset: 0; }
 }
 .sheet-wrap.out { pointer-events: none; }
+
+/* ---------- v3 ---------- */
+/* Sessione guidata: il centro è un comando a tutto schermo (alto +1, basso −1, pressione lunga = stop). */
+.run[data-phase="crescita"] .run-center, .run[data-phase="pausa"] .run-center { cursor: ns-resize; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.tap-hint { max-width: 34ch; margin: 0; }
+/* Toast con azione: unico toast toccabile. */
+.toast.has-action { display: flex; align-items: center; justify-content: space-between; gap: 12px; pointer-events: auto; }
+.toast-action { background: transparent; color: var(--red); border: 0; font: inherit; font-weight: 820; text-transform: uppercase; letter-spacing: .04em; min-height: 44px; padding: 0 4px; cursor: pointer; }
+.toast-action:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+.surprise .item { align-items: center; }

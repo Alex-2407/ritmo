@@ -42,3 +42,13 @@ export async function decryptJSON(key, { iv, ct }, aad) {
 
 // I parametri KDF entrano nell'AAD: se qualcuno li altera nel file, la decifratura fallisce.
 export const vaultAAD = kdf => `ritmo/v1/${kdf.alg}/${kdf.iter}/${kdf.salt}`;
+
+// Byte grezzi (file audio della voce personale): stesso AES-GCM, IV casuale, AAD a scelta di chi chiama.
+export async function encryptBytes(key, bytes, aad) {
+  const iv = randomBytes(12);
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(aad) }, key, bytes);
+  return { iv: b64(iv), ct };
+}
+export async function decryptBytes(key, { iv, ct }, aad) {
+  return crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(iv), additionalData: enc.encode(aad) }, key, ct);
+}

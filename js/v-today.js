@@ -1,7 +1,7 @@
-import { h, dayKey, startOfWeek } from './util.js';
+import { h, dayKey, startOfWeek, daysBetween } from './util.js';
 import { suggestPair, weeklyInsights, healthDue, kcal, TROPHIES, kegelLevel, protocolById, challengeState } from './algo.js';
 import { techById, suggestableTechIds } from './techniques.js';
-import { openSessionForm } from './v-log.js';
+import { openSessionForm, quickLog } from './v-log.js';
 import { runGuided, runKegel } from './v-guide.js';
 import { openCheckin, trophyCard } from './v-more.js';
 import { icon } from './icons.js';
@@ -29,6 +29,19 @@ export function renderToday(main, App) {
   const due = healthDue(ctx.health).filter(d => d.days <= 30);
   const insights = App.discreet() ? [] : weeklyInsights(ctx);
   const tick = h('span', { class: 'check', 'aria-label': 'fatto' }, icon('check'));
+  // Scadenza del token GitHub: sta nei dati locali cifrati, quindi arriva dopo.
+  const tokenBox = h('div', { hidden: true });
+  App.V.getLocal().then(l => {
+    const exp = l.sync?.token && l.sync.expires ? new Date(l.sync.expires) : null;
+    if (!exp || isNaN(exp)) return;
+    const days = daysBetween(new Date(), exp);
+    if (days > 14) return;
+    tokenBox.hidden = false;
+    tokenBox.append(h('section', { class: 'stack' }, h('h2', null, 'Sincronizzazione'),
+      h('button', { class: 'item', onclick: () => App.go('altro/sicurezza') },
+        h('div', null, 'Token GitHub', h('div', { class: 'meta' }, days < 0 ? `scaduto da ${-days} giorni: la sync è ferma` : days === 0 ? 'scade oggi' : `scade tra ${days} giorni: creane uno nuovo`)),
+        h('span', { class: `tag ${days < 0 ? 'bad' : 'warn'}` }, 'token'))));
+  });
 
   main.append(h('div', { class: 'today' },
     h('div', { class: 'today-main' },
@@ -41,6 +54,7 @@ export function renderToday(main, App) {
             h('span', { class: 'go' }, 'Inizia'))),
         h('div', { class: 'rows' },
           row('Registra', App.say('Una sessione in pochi secondi', 'Una voce in pochi secondi'), icon('plus'), () => openSessionForm(App)),
+          row('Voce rapida', 'Un tocco, con i tuoi valori tipici', icon('check'), () => quickLog(App), 'quick-log'),
           row('Check-in', checkedIn ? 'Fatto oggi, tocca per modificare' : App.say('Voglia, energia, sonno, erezione', 'Energia, umore, sonno'),
             checkedIn ? tick.cloneNode(true) : '', () => openCheckin(App), checkedIn ? 'done' : ''),
           row('Kegel', kegelDone ? 'Fatto oggi' : `Livello ${kl.lvl}, circa 5 minuti`, kegelDone ? tick.cloneNode(true) : `liv. ${kl.lvl}`,
@@ -52,6 +66,7 @@ export function renderToday(main, App) {
           row('Idee', `${ctx.ideas.filter(i => i.status === 'da provare').length} da provare`, '', () => App.go('altro/idee'))))),
 
     h('div', { class: 'today-side' },
+    tokenBox,
     h('section', { class: 'stats', 'aria-label': 'Questa settimana' },
       h('div', { class: 'stat' }, h('b', null, week.length), h('span', null, App.say('sessioni questa settimana', 'voci questa settimana'))),
       h('div', { class: 'stat' }, h('b', null, ctx.checkinStreak), h('span', null, 'giorni di check-in di fila')),

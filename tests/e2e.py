@@ -121,7 +121,7 @@ async () => {
   const leaked = bad.filter(u => U.safeUrl(u) !== null);
   ok('safeUrl rifiuta javascript:, data:, relativi e credenziali', !leaked.length, leaked.join(' | '));
   const m = V.mergeData({ schema: 1, sessions: { a: { id: 'a', updatedAt: 1, stimuli: ['Giocattolo'] } }, settings: {} }, { schema: 1, sessions: {} });
-  ok('migrazione v1: schema 2 e collezioni nuove', m.schema === 2 && m.library && m.fantasies && m.toys && m.sessions.a.stimuli[0] === 'Giocattolo');
+  ok('migrazione v1: schema attuale e collezioni nuove', m.schema === V.SCHEMA && m.library && m.fantasies && m.toys && m.protocols && m.sessions.a.stimuli[0] === 'Giocattolo');
   return out;
 }
 """
@@ -159,6 +159,56 @@ async () => {
   return out;
 }
 """
+
+# v3: soglie personali, unione delle collezioni sconosciute, margini, erezione, voce rapida, sorprendimi, nomi dei file audio.
+UNIT_V3 = r"""
+async () => {
+  const A = await import('./js/algo.js'), V = await import('./js/vault.js'), C = await import('./js/cues.js'), T = await import('./js/techniques.js');
+  const out = [], ok = (n, c, i='') => out.push([n, !!c, String(i)]);
+  const d = n => { const x = new Date(); x.setDate(x.getDate() - n); x.setHours(21); return x.toISOString(); };
+  const G = (k, f) => Array.from({ length: k }, (_, i) => ({ date: d(i), protocolId: 'classico', edgeCycles: 2, peakLevel: 8, accident: false, ...f(i) }));
+  ok('soglie: standard con pochi dati', A.personalThresholds(G(3, () => ({}))).peak === 8);
+  const down = A.personalThresholds(G(6, i => ({ accident: i < 2 })));
+  ok('soglie: scende dopo 2 incidenti su 6', down.peak === 7 && down.resume === 4, JSON.stringify(down));
+  ok('soglie: sale dopo 6 sessioni pulite', A.personalThresholds(G(6, () => ({}))).peak === 9);
+  ok('soglie: mai sotto 6', A.personalThresholds(G(6, i => ({ peakLevel: 6, accident: i < 3 }))).peak === 6);
+  ok('soglie: fissate a mano', A.personalThresholds(G(6, () => ({})), 7).peak === 7);
+  const m = V.mergeData({ schema: 3, sessions: {} }, { schema: 4, futuro: { x: { id: 'x', updatedAt: 1 } }, protocols: { p: { id: 'p', name: 'Mio', updatedAt: 2 } } });
+  ok('merge: conserva le collezioni che non conosce', m.futuro?.x?.id === 'x' && m.protocols.p.name === 'Mio');
+  const S = [];
+  for (let i = 0; i < 8; i++) S.push({ date: d(i * 2), intensity: 9 + (i % 2) * 0.5, techniqueId: 'squeeze' });
+  for (let i = 0; i < 8; i++) S.push({ date: d(i * 2 + 1), intensity: 5 + (i % 2) * 0.5 });
+  for (let i = 0; i < 6; i++) S.push({ date: d(40 + i), intensity: [2, 10, 3, 9, 6, 7][i], techniqueId: 'dita' });
+  const rows = A.bestFactors({ sessions: S, checkins: [], toys: [], library: [], settings: {} }, { techs: T.TECHNIQUES });
+  const sq = rows.find(r => r.label === 'Squeeze'), di = rows.find(r => r.label === 'Solo dita');
+  ok('classifica: margine e affidabilità', sq?.solid === true && sq.margin > 0 && di && di.solid === false, `${sq?.diff}±${sq?.margin} / ${di?.diff}±${di?.margin}`);
+  const E = [...Array.from({ length: 6 }, (_, i) => ({ date: d(i * 3), erection: 2 })), ...Array.from({ length: 6 }, (_, i) => ({ date: d(35 + i * 5), erection: 4 }))];
+  ok('erezione: calo segnalato', A.erectionTrend(E).drop && !A.erectionTrend(E.map(x => ({ ...x, erection: 4 }))).drop);
+  const q = A.quickDefaults([{ durationMin: 10, intensity: 6, satisfaction: 7, pace: 'calma' }, { durationMin: 20, intensity: 8, satisfaction: 7, pace: 'calma' }, { durationMin: 30, intensity: 9, satisfaction: 9, pace: 'intensa' }]);
+  ok('voce rapida: mediane e ritmo più frequente', q.durationMin === 20 && q.intensity === 8 && q.pace === 'calma', JSON.stringify(q));
+  ok('voce personale: nomi dei file', C.eventFromName('fermati-2.m4a') === 'fermati' && C.eventFromName('Finale.mp3') === 'finale' && C.eventFromName('boh.mp3') === null && C.eventFromName('../fermati.mp3') === null);
+  const toys = [{ id: 'a', nome: 'A', tipo: 'anello', attivo: true }, { id: 'z', nome: 'Z', tipo: 'plug', attivo: false }];
+  let fine = true;
+  for (let i = 0; i < 30; i++) { const s = A.surprise({ guided: [], sessions: [], toys, library: [] }, ['squeeze']); if (!A.protocolById(s.protocolId) || (s.toy && s.toy.id !== 'a')) fine = false; }
+  ok('sorprendimi: protocollo valido, solo toy attivi', fine);
+  A.setCustomProtocols([{ id: 'p-x', name: 'Mio', warmup: 99, cycles: 0 }]);
+  ok('protocolli personalizzati: limiti', A.protocolById('p-x')?.warmup === 30 && A.protocolById('p-x')?.cycles === 1 && A.allProtocols().length === 7);
+  A.setCustomProtocols([]);
+  return out;
+}
+"""
+
+def tiny_wav(marker=b'VOCEMARKER'):
+    import struct
+    data = b'\x00\x00' * 800 + marker + b'\x00\x00' * 800
+    if len(data) % 2: data += b'\x00'
+    return b'RIFF' + struct.pack('<I', 36 + len(data)) + b'WAVEfmt ' + struct.pack('<IHHIIHH', 16, 1, 1, 8000, 16000, 2, 16) + b'data' + struct.pack('<I', len(data)) + data
+
+async def to_climb(p):
+    await p.click('.run >> text=Inizia il riscaldamento'); await p.click('.run >> text=Sono già duro, salta il resto'); await p.wait_for_timeout(200)
+
+async def cue(p):
+    return await p.evaluate("(async()=> (await import('./js/app.js')).App.lastCue)()")
 
 async def main():
     async with async_playwright() as pw:
@@ -259,7 +309,7 @@ async def main():
         hrefs = await p.evaluate("[...document.querySelectorAll('a[href]')].map(a=>a.getAttribute('href'))")
         check('nessun link non http nella pagina', all(h.startswith(('https://','http://','#/')) for h in hrefs), ', '.join(h for h in hrefs if not h.startswith(('https://','http://','#/'))))
         check('link esterni con target _blank e rel noopener noreferrer', await p.evaluate("[...document.querySelectorAll('a[href^=http]')].every(a=>a.target==='_blank' && a.rel==='noopener noreferrer')"))
-        check('nessuna innerHTML nel codice dell\'app', await p.evaluate("""(async()=>{ const files=['app','util','v-today','v-log','v-guide','v-stats','v-more','v-collections','charts','icons','ring','techniques','algo'];
+        check('nessuna innerHTML nel codice dell\'app', await p.evaluate("""(async()=>{ const files=['app','util','v-today','v-log','v-guide','v-stats','v-more','v-collections','charts','icons','ring','techniques','algo','cues'];
             for (const f of files) { const t = await (await fetch('./js/'+f+'.js')).text(); if (/\\.(inner|outer)HTML\\s*[+]?=|insertAdjacentHTML\\s*\\(|document\\.write\\s*\\(|createContextualFragment|DOMParser/.test(t)) return false; } return true; })()"""))
         await vault(p, "V.remove('library','evil')")
         await p.screenshot(path=SHOTS+'26-libreria.png', full_page=True)
@@ -341,6 +391,108 @@ async def main():
         await p.evaluate("location.hash='#/guida/tecniche'"); await p.wait_for_timeout(300)
         await p.click('main .chip:has-text("Toy")'); await p.wait_for_timeout(200)
         check('filtro per categoria', await p.evaluate("[...document.querySelectorAll('main .item')].length") == 3)
+        # ---- v3: segnali, controllo a tutto schermo, soglie, voce personale, protocolli, voce rapida, sorprendimi ----
+        for name, ok, info in await p.evaluate(UNIT_V3): check(name, ok, info)
+        await vault(p, "V.saveSettings({cues:'suoni', threshold:'auto'})")
+        await p.evaluate("location.hash='#/guida'"); await p.wait_for_timeout(400)
+        thr_txt = await p.inner_text('[data-threshold]')
+        check('guida mostra la soglia attuale', 'Ti fermo a' in thr_txt, thr_txt)
+        peak = int(re.search(r'Ti fermo a (\d+)', thr_txt).group(1))
+        await p.click('main .lead'); await p.wait_for_selector('.run'); await p.wait_for_timeout(300)
+        c = await cue(p)
+        check('segnale di preparazione con i suoni', c and c['event'] == 'prep' and c['how'] == 'suoni', str(c))
+        await to_climb(p)
+        check('segnale della prima salita', (await cue(p))['event'] == 'crescita')
+        check('suggerimento del tocco a tutto schermo', await p.is_visible('.run .tap-hint'))
+        box = await p.eval_on_selector('.run-center', 'e=>{const r=e.getBoundingClientRect(); return {x:r.left-32, top:r.top, h:r.height}}')
+        lvl = lambda: p.evaluate("Number(document.querySelector('.lv-pad button[aria-pressed=true]')?.dataset.v)")
+        await p.mouse.click(box['x'] + 40, box['top'] + box['h'] * 0.2); await p.mouse.click(box['x'] + 40, box['top'] + box['h'] * 0.2); await p.wait_for_timeout(100)
+        up2 = await lvl()
+        await p.mouse.click(box['x'] + 40, box['top'] + box['h'] * 0.85); await p.wait_for_timeout(100)
+        check('tocco in alto sale, in basso scende', up2 == 3 and await lvl() == 2, f'{up2} poi {await lvl()}')
+        await p.keyboard.press('ArrowUp'); await p.wait_for_timeout(50)
+        check('freccia su da tastiera', await lvl() == 3)
+        await p.click(f'.lv-pad button[data-v="{peak-2}"]'); await p.wait_for_timeout(100)
+        check('avviso a due livelli dalla soglia', (await cue(p))['event'] == 'sali', str(await cue(p)))
+        await p.screenshot(path=SHOTS+'31-run-tap.png')
+        await p.mouse.move(box['x'] + 40, box['top'] + box['h'] * 0.5); await p.mouse.down(); await p.wait_for_timeout(800); await p.mouse.up(); await p.wait_for_timeout(200)
+        check('pressione lunga: stop immediato', await p.get_attribute('.run', 'data-phase') == 'pausa' and (await cue(p))['event'] == 'fermati')
+        await p.click('.run .link:has-text("Sono venuto")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet'); await p.wait_for_timeout(300)
+        check('form: venuto prima segnato', await p.evaluate("[...document.querySelectorAll('.sheet-wrap:not(.out) .sheet .seg button[aria-pressed=true]')].some(b=>b.textContent==='Sì' && b.closest('.field')?.textContent.includes('prima di volerlo'))"))
+        await p.click('.sheet-wrap:not(.out) .sheet .seg button:text-is("4")')
+        await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva sessione")'); await p.wait_for_timeout(500)
+        last = await vault(p, "V.list('sessions').sort((a,b)=>b.updatedAt-a.updatedAt)[0]")
+        check('sessione: soglia, salita, incidente, erezione', last.get('accident') is True and last.get('peakLevel') == peak and isinstance(last.get('climbSec'), int) and last.get('erection') == 4, str({k: last.get(k) for k in ['accident','peakLevel','climbSec','erection']}))
+        # voce personale: import, cifratura, uso nella sessione
+        await p.evaluate("location.hash='#/altro/sicurezza'"); await p.wait_for_timeout(600)
+        await p.set_input_files('[data-voice-input]', files=[{'name': 'fermati-1.wav', 'mimeType': 'audio/wav', 'buffer': tiny_wav()}, {'name': 'boh.wav', 'mimeType': 'audio/wav', 'buffer': tiny_wav()}])
+        await p.wait_for_timeout(800)
+        check('voce personale: file importato, nome sbagliato scartato', 'fermati-1.wav' in await p.inner_text('main') and 'scartati' in await p.inner_text('#toasts'))
+        audio_plain = await p.evaluate("""new Promise(r=>{const q=indexedDB.open('ritmo');q.onsuccess=()=>{const st=q.result.transaction('kv').objectStore('kv');const k=st.getAllKeys();k.onsuccess=()=>{const ks=k.result.filter(x=>String(x).startsWith('audio:'));if(!ks.length)return r('nessun file');const g=st.get(ks[0]);g.onsuccess=()=>{const b=new Uint8Array(g.result.ct);const m=new TextEncoder().encode('VOCEMARKER');let hit=false;for(let i=0;i<b.length-m.length;i++){if(m.every((x,j)=>b[i+j]===x)){hit=true;break}}r(hit?'in chiaro':'cifrato')}}}})""")
+        check('voce personale: file cifrato in IndexedDB', audio_plain == 'cifrato', audio_plain)
+        local_raw = await p.evaluate("""new Promise(r=>{const q=indexedDB.open('ritmo');q.onsuccess=()=>{const t=q.result.transaction('kv').objectStore('kv').get('local');t.onsuccess=()=>r(JSON.stringify(t.result))}})""")
+        check('voce personale: indice cifrato', 'fermati-1.wav' not in local_raw)
+        await p.screenshot(path=SHOTS+'32-impostazioni-voce.png', full_page=True)
+        await vault(p, "V.saveSettings({cues:'personale'})")
+        await p.evaluate("location.hash='#/guida'"); await p.wait_for_timeout(400)
+        await p.click('main .lead'); await p.wait_for_selector('.run'); await p.wait_for_timeout(500)
+        await to_climb(p)
+        await p.click(f'.lv-pad button[data-v="{peak}"]'); await p.wait_for_timeout(300)
+        c = await cue(p)
+        check('voce personale usata per lo stop', c['event'] == 'fermati' and c['how'] == 'personale', str(c))
+        await p.click('.run .link:has-text("Sono venuto")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet'); await p.keyboard.press('Escape'); await p.wait_for_timeout(300)
+        await vault(p, "V.saveSettings({cues:'suoni'})")
+        # protocollo personalizzato
+        await p.evaluate("location.hash='#/guida'"); await p.wait_for_timeout(400)
+        await p.click('text=Crea un protocollo tuo'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet form')
+        await p.fill('.sheet-wrap:not(.out) .sheet input[type=text]', 'Prova mia')
+        nums = p.locator('.sheet-wrap:not(.out) .sheet input[type=number]')
+        await nums.nth(0).fill('2'); await nums.nth(1).fill('1')
+        await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva")'); await p.wait_for_timeout(500)
+        check('protocollo personalizzato nella lista', await p.locator('main .proto:has-text("Prova mia")').count() == 1)
+        await p.click('main .proto:has-text("Prova mia")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet .item')
+        check('protocollo personalizzato modificabile', await p.is_visible('.sheet-wrap:not(.out) .sheet >> text=Modifica questo protocollo'))
+        await p.keyboard.press('Escape'); await p.wait_for_timeout(300)
+        # sorprendimi
+        await p.click('[data-surprise]'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet .surprise'); await p.wait_for_timeout(400)
+        sp = await p.inner_text('.sheet-wrap:not(.out) .sheet .surprise')
+        check('sorprendimi: protocollo e tecnica', 'Protocollo' in sp and 'Tecnica' in sp, sp.replace('\n', ' | ')[:120])
+        check('sorprendimi: link esterni sicuri', await p.evaluate("[...document.querySelectorAll('.sheet-wrap:not(.out) .sheet a[href]')].every(a=>a.href.startsWith('http') && a.rel==='noopener noreferrer' && a.target==='_blank')"))
+        await p.screenshot(path=SHOTS+'33-sorprendimi.png')
+        await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Inizia")'); await p.wait_for_selector('.run')
+        check('sorprendimi avvia la sessione', await p.is_visible('.run'))
+        await p.click('.run >> text=Interrompi'); await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Interrompi e salva")')
+        await p.wait_for_selector('.sheet-wrap:not(.out) .sheet button:has-text("Salva sessione")'); await p.keyboard.press('Escape'); await p.wait_for_timeout(300)
+        # voce rapida
+        await p.evaluate("location.hash='#/oggi'"); await p.wait_for_timeout(400)
+        n0 = await vault(p, "V.list('sessions').length")
+        await p.click('.quick button.quick-log'); await p.wait_for_timeout(500)
+        q = await vault(p, "V.list('sessions').sort((a,b)=>b.updatedAt-a.updatedAt)[0]")
+        check('voce rapida salvata', await vault(p, "V.list('sessions').length") == n0 + 1 and q.get('quick') is True)
+        await p.click('#toasts .toast-action'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet button:has-text("Salva modifiche")')
+        await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva modifiche")'); await p.wait_for_timeout(400)
+        check('voce rapida completata', (await vault(p, f"V.getRec('sessions','{q['id']}')")).get('quick') is False)
+        # controllo ed erezione con dati di prova
+        await p.evaluate("""(async()=>{ const V=await import('./js/vault.js'); const d=n=>{const x=new Date(); x.setDate(x.getDate()-n); return x.toISOString();};
+          for (let i=0;i<8;i++) await V.put('sessions',{id:'c'+i,kind:'solo',date:d(i*4+1),durationMin:20,orgasm:true,intensity:7,satisfaction:7,edgeCycles:2,protocolId:'classico',peakLevel:8,climbSec:240+i*30,accident:i===1,erection:i<4?2:4,stimuli:[]});
+          for (let i=0;i<5;i++) await V.put('sessions',{id:'e'+i,kind:'solo',date:d(i*3+2),durationMin:15,orgasm:true,intensity:6,satisfaction:6,erection:2,stimuli:[]});
+          for (let i=0;i<5;i++) await V.put('sessions',{id:'f'+i,kind:'solo',date:d(40+i*6),durationMin:15,orgasm:true,intensity:6,satisfaction:6,erection:4,stimuli:[]}); })()""")
+        await p.evaluate("location.hash='#/statistiche'"); await p.wait_for_timeout(500)
+        check('numeri: sezione Controllo', 'minuti per arrivare alla soglia' in await p.inner_text('main'))
+        await p.evaluate("[...document.querySelectorAll('main h2')].find(x=>x.textContent==='Controllo').scrollIntoView({block:'start'})"); await p.wait_for_timeout(3200)
+        await p.screenshot(path=SHOTS+'34-controllo.png')
+        await p.evaluate("location.hash='#/altro/benessere'"); await p.wait_for_timeout(500)
+        check('benessere: calo dell\'erezione segnalato', await p.is_visible('[data-erection] .safety'))
+        # esportazione in chiaro
+        await p.evaluate("location.hash='#/altro/sicurezza'"); await p.wait_for_timeout(600)
+        await p.evaluate("navigator.canShare = () => false")
+        await p.click('main button:has-text("Esporta in chiaro")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet')
+        async with p.expect_download() as dl1:
+            await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Esporta")')
+        async with p.expect_download() as dl2: pass
+        j = json.loads(open(await (await dl1.value).path(), encoding='utf-8').read())
+        csv = open(await (await dl2.value).path(), encoding='utf-8').read()
+        check('esportazione in chiaro: JSON e CSV', len(j['sessions']) > 50 and 'protocols' in j and csv.startswith('date,kind') and csv.count('\n') > 50, f"{len(j['sessions'])} sessioni")
         await p.evaluate("location.hash='#/oggi'"); await p.wait_for_timeout(300)
         # lock/unlock
         await p.click('button[aria-label=Blocca]'); await p.wait_for_selector('text=Sblocca')
@@ -354,7 +506,12 @@ async def main():
         # sync setup
         await p.evaluate("location.hash='#/altro/sicurezza'"); await p.wait_for_timeout(500)
         await p.fill('input[placeholder="github_pat_…"]','github_pat_TEST')
+        exp = await p.evaluate("(()=>{const x=new Date(); x.setDate(x.getDate()+5); return x.toISOString().slice(0,10)})()")
+        await p.fill('main input[type=date]', exp)
         await p.click('text=Salva e sincronizza'); await p.wait_for_timeout(2500)
+        await p.evaluate("location.hash='#/oggi'"); await p.wait_for_timeout(600)
+        check('promemoria di scadenza del token in Oggi', 'Token GitHub' in await p.inner_text('main') and 'scade tra 5 giorni' in await p.inner_text('main'))
+        await p.evaluate("location.hash='#/altro/sicurezza'"); await p.wait_for_timeout(500)
         check('sync: file remoto creato', remote['content'] is not None)
         check('sync: file remoto senza testo in chiaro', remote['content'] is not None and not any(w in remote['content'] for w in ['Pannello','Lubrificante','intensity']))
         # device B restore
@@ -369,10 +526,15 @@ async def main():
         await q.evaluate("(async()=>{ await (await import('./js/app.js')).App.syncNow() })()"); await q.wait_for_timeout(2500)
         await p.evaluate("(async()=>{ await (await import('./js/app.js')).App.syncNow() })()"); await p.wait_for_timeout(2500)
         check('sync: A riceve la modifica di B', await p.evaluate("(async()=> !!(await import('./js/vault.js')).getRec('ideas','fromB'))()"))
+        check('sync: protocollo personalizzato arriva su B', await q.evaluate("(async()=> (await import('./js/vault.js')).list('protocols').some(x=>x.name==='Prova mia'))()"))
+        check('sync: voce personale non va su GitHub', 'audio' not in json.loads(remote['content']) and len(remote['content']) < 400000)
         # change passphrase on A, then B must ask
         NEW='nuova frase molto lunga 2026'
         await p.evaluate(f"(async()=>{{const V=await import('./js/vault.js'); await V.changePassphrase('{NEW}'); await (await import('./js/app.js')).App.syncNow();}})()"); await p.wait_for_timeout(4000)
         print('A toasts:', await p.inner_text('#toasts'))
+        reenc = await p.evaluate("""(async()=>{ const V=await import('./js/vault.js'); const l=await V.getLocal(); const v=(l.voice||[])[0]; if(!v) return 'nessun file';
+            try { const b=new Uint8Array(await V.readAudio(v.id)); return new TextDecoder().decode(b).includes('VOCEMARKER') ? 'ok' : 'contenuto diverso'; } catch(e) { return 'errore '+e.name; } })()""")
+        check('voce personale ricifrata dopo il cambio di passphrase', reenc == 'ok', reenc)
         print('remote:', json.loads(remote['content']).get('keyDate'), json.loads(remote['content'])['kdf']['salt'], 'sha', remote['sha'])
         print('B state:', await q.evaluate("(async()=>{const V=await import('./js/vault.js'); const S=await import('./js/sync.js'); return {unlocked:V.isUnlocked(), conf: await S.configured(), keyDate:V.currentKeyDate(), salt:V.currentSaltB64(), html: document.body.innerText.slice(0,200)} })()"))
         sync=asyncio.create_task(q.evaluate("(async()=>{ await (await import('./js/app.js')).App.syncNow() })()"))

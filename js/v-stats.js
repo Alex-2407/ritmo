@@ -1,5 +1,5 @@
 import { h, clear, addDays, startOfWeek, fmtDay, fmtMonth, round1, fmtNum } from './util.js';
-import { kcal, timeAnalysis, restAnalysis, armStats, longestStreak, bestFactors, MIN_CASES } from './algo.js';
+import { kcal, timeAnalysis, restAnalysis, armStats, longestStreak, bestFactors, MIN_CASES, controlRows } from './algo.js';
 import { TECHNIQUES } from './techniques.js';
 import { heatmap, bars, line, ranking } from './charts.js';
 import { seg, STIMULI, LEGACY_STIMULI } from './v-log.js';
@@ -62,7 +62,7 @@ export function renderStats(main, App) {
       (() => {
         const rows = bestFactors({ ...ctx, sessions: xs }, { techs: TECHNIQUES });
         return h('section', { class: 'stack' }, h('h2', null, 'Cosa ti porta agli orgasmi migliori'),
-          h('p', { class: 'small muted prose' }, `Intensità media con ogni fattore meno quella senza, nel periodo scelto. Compare solo con almeno ${MIN_CASES} sessioni con e ${MIN_CASES} senza. È un confronto, non una prova di causa.`),
+          h('p', { class: 'small muted prose' }, `Intensità media con ogni fattore meno quella senza, nel periodo scelto. Compare solo con almeno ${MIN_CASES} sessioni con e ${MIN_CASES} senza. Le barre chiare stanno dentro il margine d'errore: con questi dati potrebbero essere caso. È un confronto, non una prova di causa.`),
           rows.length ? ranking(rows.slice(0, 8).concat(rows.length > 8 ? rows.slice(-Math.min(4, rows.length - 8)) : []))
             : h('div', { class: 'empty' }, 'Servono più sessioni con l\'intensità segnata per confrontare i fattori.'));
       })(),
@@ -78,6 +78,8 @@ export function renderStats(main, App) {
           const value = v.length ? round1(v.reduce((a, c) => a + c, 0) / v.length) : null;
           return { label: per[i].label, value, showLabel: i % labelEvery === 0, tip: `${per[i].long}: ${value != null ? fmtNum(value) : 'nessun dato'}` };
         }))),
+
+      controlSection(ctx, per, labelEvery),
 
       h('section', { class: 'stack' }, h('h2', null, 'Edging guidato'),
         table(['Protocollo', 'Volte', 'Orgasmo medio'], armStats(ctx.guided).sort((a, b) => (b.mean || 0) - (a.mean || 0)).map(a => [a.name, a.n, a.mean ? round1(a.mean) : null]))),
@@ -109,4 +111,23 @@ export function renderStats(main, App) {
   };
   main.append(h('div', { class: 'stack' }, seg(RANGES, range, v => { range = v; draw(); }), body));
   draw();
+}
+
+// Controllo: quanto ci metti ad arrivare alla soglia, quanti stop reggi, quante volte vieni prima del previsto.
+function controlSection(ctx, per, labelEvery) {
+  const rows = controlRows(ctx.guided, per);
+  const withClimb = ctx.guided.filter(s => s.climbSec > 0);
+  if (withClimb.length < 3) return h('section', { class: 'stack' }, h('h2', null, 'Controllo'),
+    h('p', { class: 'small muted' }, 'Dopo tre sessioni guidate qui vedi quanto ci metti ad arrivare alla soglia, quanti stop reggi e quante volte vieni prima del previsto.'));
+  const last = ctx.guided.slice(0, 10);
+  const pct = last.length ? Math.round(100 * last.filter(s => s.accident).length / last.length) : 0;
+  const avgClimb = round1(withClimb.slice(0, 10).reduce((a, s) => a + s.climbSec / 60, 0) / Math.min(10, withClimb.length));
+  return h('section', { class: 'stack' }, h('h2', null, 'Controllo'),
+    h('div', { class: 'stats' },
+      h('div', { class: 'stat' }, h('b', null, fmtNum(avgClimb)), h('span', null, 'minuti per arrivare alla soglia')),
+      h('div', { class: 'stat' }, h('b', null, fmtNum(round1(last.reduce((a, s) => a + (s.edgeCycles || 0), 0) / Math.max(1, last.length)))), h('span', null, 'stop retti in media')),
+      h('div', { class: 'stat' }, h('b', null, `${pct}%`), h('span', null, 'venuto prima del previsto'))),
+    h('p', { class: 'small faint' }, 'Ultime dieci sessioni guidate. Una salita più lunga a parità di stimolo vuol dire più controllo.'),
+    line(rows.map((r, i) => ({ label: r.label, value: r.climbMin, showLabel: i % labelEvery === 0, tip: `${r.long}: ${r.climbMin != null ? `${fmtNum(r.climbMin)} min alla soglia, ${r.accidentPct}% prima del previsto, su ${r.n}` : 'nessun dato'}` })),
+      { min: 0, max: Math.max(5, Math.ceil(Math.max(...rows.map(r => r.climbMin || 0)))) }));
 }

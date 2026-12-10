@@ -10,7 +10,6 @@ const C = {
 const mix = (a, b, t) => a.map((x, i) => Math.round(x + (b[i] - x) * t));
 const rgb = (c, a = 1) => `rgb(${c[0]} ${c[1]} ${c[2]} / ${a})`;
 const clamp01 = x => Math.max(0, Math.min(1, x));
-const PEAK = 8, RESUME = 5;
 
 function levelColor(lv) {
   if (lv <= 4) return mix(C.deep, C.red, clamp01((lv - 1) / 4) * 0.5);
@@ -24,7 +23,8 @@ function breath(t) {
   return p < 4 ? { v: Math.sin((p / 4) * Math.PI / 2), inhale: true } : { v: Math.cos(((p - 4) / 6) * Math.PI / 2), inhale: false };
 }
 
-export function createRing() {
+// peak/resume: soglie personali della sessione (algo.personalThresholds).
+export function createRing({ peak: PEAK = 8, resume: RESUME = 5 } = {}) {
   const canvas = h('canvas', { 'aria-hidden': 'true' });
   const num = h('b');
   const cap = h('small');

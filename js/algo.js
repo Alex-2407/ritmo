@@ -12,7 +12,19 @@ export const PROTOCOLS = [
   { id: 'lento', name: 'Lento', warmup: 12, cycles: 2, about: 'Presa leggera e metà velocità dall\'inizio alla fine. Il glande diventa sensibilissimo.' },
   { id: 'respiro', name: 'Respiro', warmup: 6, cycles: 3, about: 'Ritmo legato al respiro e pavimento pelvico rilassato in ogni stop. Allena il controllo senza stringere.' },
 ];
-export const protocolById = id => PROTOCOLS.find(p => p.id === id);
+// Protocolli personalizzati (collezione `protocols`): buildContext li registra, l'algoritmo li tratta come gli altri.
+let CUSTOM = [];
+// Numero nell'intervallo [lo, hi]; se non è un numero, il predefinito.
+export const bounded = (v, lo, hi, def) => { const x = Number(v); return Number.isFinite(x) && v !== '' && v != null ? Math.min(hi, Math.max(lo, x)) : def; };
+export function setCustomProtocols(list) {
+  CUSTOM = (list || []).filter(p => p && p.id && p.name).map(p => ({
+    id: p.id, name: String(p.name).slice(0, 40), custom: true,
+    warmup: bounded(p.warmup, 1, 30, 5), cycles: Math.round(bounded(p.cycles, 1, 10, 2)),
+    about: p.about || 'Protocollo tuo.',
+  }));
+}
+export const allProtocols = () => [...PROTOCOLS, ...CUSTOM];
+export const protocolById = id => allProtocols().find(p => p.id === id);
 
 // Campionamento Beta tramite due Gamma (Marsaglia–Tsang).
 function gauss() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
@@ -30,7 +42,7 @@ const beta = (a, b) => { const x = gamma(a); return x / (x + gamma(b)); };
 const reward = s => (s.intensity - 1) / 9; // intensità 1–10 -> 0–1
 
 export function armStats(sessions) {
-  return PROTOCOLS.map(p => {
+  return allProtocols().map(p => {
     const rs = sessions.filter(s => s.protocolId === p.id && s.intensity).map(reward);
     const sum = rs.reduce((a, b) => a + b, 0);
     return { ...p, n: rs.length, a: 1 + sum, b: 1 + rs.length - sum, mean: rs.length ? 1 + 9 * sum / rs.length : null };
@@ -68,10 +80,10 @@ const postMean = ({ n, sum }) => (1 + sum) / (2 + n); // media della Beta(1+sum,
 
 export function pairArms(sessions, techIds) {
   const tech = id => s => (s.techniqueId || null) === id;
-  const P = Object.fromEntries(PROTOCOLS.map(p => [p.id, sums(sessions, s => s.protocolId === p.id)]));
+  const P = Object.fromEntries(allProtocols().map(p => [p.id, sums(sessions, s => s.protocolId === p.id)]));
   const T = new Map([FREE, ...techIds].map(t => [t, sums(sessions, tech(t))]));
   const arms = [];
-  for (const p of PROTOCOLS) for (const t of [FREE, ...techIds]) {
+  for (const p of allProtocols()) for (const t of [FREE, ...techIds]) {
     const own = sums(sessions, s => s.protocolId === p.id && tech(t)(s));
     const pp = P[p.id], tt = T.get(t);
     // Media del prior: media pesata delle due medie marginali, ciascuna pesata coi propri dati.
@@ -235,12 +247,14 @@ export function buildContext(V) {
   const library = V.list('library');
   const fantasies = V.list('fantasies');
   const toys = V.list('toys');
+  const protocols = V.list('protocols');
+  setCustomProtocols(protocols);
   const st = V.settings();
   const weight = st.weightKg;
   const totalKcal = sessions.reduce((a, s) => a + (kcal(s, weight) || 0), 0);
   const kegelDays = kegel.map(k => dayKey(k.date));
   return {
-    sessions, checkins, kegel, health, ideas, library, fantasies, toys, settings: st, weight, totalKcal,
+    sessions, checkins, kegel, health, ideas, library, fantasies, toys, protocols, settings: st, weight, totalKcal,
     guided: sessions.filter(s => s.protocolId),
     checkinStreak: dayStreak(checkins.map(c => c.day)),
     kegelStreak: dayStreak(kegelDays),
@@ -259,7 +273,7 @@ export function bestFactors(ctx, { techs = [], toys = ctx.toys || [], library = 
   const libTags = Object.fromEntries(library.map(x => [x.id, x.tag || []]));
   const F = [];
   const add = (group, label, test, pop = () => true) => F.push({ group, label, test, pop });
-  for (const p of PROTOCOLS) add('Protocollo', `Edging ${p.name.toLowerCase()}`, s => s.protocolId === p.id);
+  for (const p of allProtocols()) add('Protocollo', `Edging ${p.name.toLowerCase()}`, s => s.protocolId === p.id);
   for (const t of techs) add('Tecnica', t.nome, s => s.techniqueId === t.id);
   for (const t of toys) add('Toy', t.nome, s => !!s.toyIds?.includes(t.id));
   for (const tag of [...new Set(library.flatMap(x => x.tag || []))]) add('Contenuto', `#${tag}`, s => !!s.libraryIds?.some(id => libTags[id]?.includes(tag)));
@@ -269,12 +283,16 @@ export function bestFactors(ctx, { techs = [], toys = ctx.toys || [], library = 
   add('Allenamento', 'Allenamento quel giorno', s => byDay[dayKey(s.date)].training !== 'riposo', s => !!byDay[dayKey(s.date)]?.training);
   add('Allenamento', 'Pesi quel giorno', s => ['pesi', 'entrambi'].includes(byDay[dayKey(s.date)].training), s => !!byDay[dayKey(s.date)]?.training);
   const mean = xs => xs.reduce((a, b) => a + b, 0) / xs.length;
+  const vari = (xs, m) => xs.reduce((a, x) => a + (x - m) ** 2, 0) / Math.max(1, xs.length - 1);
   return F.map(f => {
     const pop = base.filter(f.pop);
     const yes = pop.filter(f.test).map(s => s.intensity), no = pop.filter(s => !f.test(s)).map(s => s.intensity);
     if (yes.length < MIN_CASES || no.length < MIN_CASES) return null;
     const a = mean(yes), b = mean(no);
-    return { group: f.group, label: f.label, with: round1(a), without: round1(b), diff: Math.round((a - b) * 10) / 10, n: yes.length, nWithout: no.length };
+    // Intervallo al 95% della differenza (Welch). Con pochi casi è largo: la differenza conta solo se lo supera.
+    const margin = 1.96 * Math.sqrt(vari(yes, a) / yes.length + vari(no, b) / no.length);
+    const diff = Math.round((a - b) * 10) / 10;
+    return { group: f.group, label: f.label, with: round1(a), without: round1(b), diff, n: yes.length, nWithout: no.length, margin: round1(margin), solid: Math.abs(a - b) > margin };
   }).filter(Boolean).sort((x, y) => y.diff - x.diff);
 }
 
@@ -344,7 +362,7 @@ export const TROPHIES = [
   { id: 'dieci', name: 'Dieci sessioni', desc: 'Dieci sessioni nel diario', p: c => cnt(10)(c.sessions.length) },
   { id: 'cinquanta', name: 'Archivio serio', desc: 'Cinquanta sessioni nel diario', p: c => cnt(50)(c.sessions.length) },
   { id: 'guidato', name: 'Primo edging', desc: 'Completa una sessione di edging guidata', p: c => cnt(1)(c.guided.length) },
-  { id: 'esploratore', name: 'Esploratore', desc: 'Prova tutti e sei i protocolli di edging', p: c => cnt(PROTOCOLS.length)(new Set(c.guided.map(s => s.protocolId)).size) },
+  { id: 'esploratore', name: 'Esploratore', desc: 'Prova tutti e sei i protocolli di edging', p: c => cnt(PROTOCOLS.length)(new Set(c.guided.map(s => s.protocolId).filter(id => PROTOCOLS.some(p => p.id === id))).size) },
   { id: 'controllo3', name: 'Mani salde', desc: 'Fermati tre volte prima di venire nella stessa sessione', p: c => cnt(3)(Math.max(0, ...c.sessions.map(s => s.edgeCycles || 0))) },
   { id: 'controllo5', name: 'Pieno controllo', desc: 'Fermati cinque volte prima di venire nella stessa sessione', p: c => cnt(5)(Math.max(0, ...c.sessions.map(s => s.edgeCycles || 0))) },
   { id: 'maratona', name: 'Senza fretta', desc: 'Una sessione di almeno 45 minuti prima di venire', p: c => cnt(45)(Math.max(0, ...c.sessions.map(s => s.durationMin || 0))) },
@@ -415,4 +433,79 @@ export function weeklyInsights(ctx) {
   const due = healthDue(ctx.health).find(d => d.days <= 30);
   if (due) out.push(due.days < 0 ? `${due.title}: scaduto da ${-due.days} giorni.` : `${due.title}: tra ${due.days} giorni.`);
   return out;
+}
+
+// ---------- Soglie personali della sessione guidata ----------
+// La soglia di stop parte da 8. Se nelle ultime 6 sessioni guidate sei venuto senza volerlo almeno 2 volte
+// scende di 1; se per 6 sessioni di fila hai retto tutti gli stop senza incidenti sale di 1. Ripartenza = soglia − 3.
+export const THRESHOLD_MIN = 6, THRESHOLD_MAX = 9, BASE_PEAK = 8;
+export function personalThresholds(guided, manual = 'auto') {
+  if (manual !== 'auto' && Number(manual) >= THRESHOLD_MIN && Number(manual) <= THRESHOLD_MAX) {
+    const peak = Number(manual);
+    return { peak, resume: peak - 3, auto: false, reason: 'Soglia fissata da te in Impostazioni.' };
+  }
+  const xs = [...guided].sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 6);
+  const current = xs.find(s => s.peakLevel)?.peakLevel || BASE_PEAK;
+  if (xs.length < 4) return { peak: current, resume: current - 3, auto: true, reason: 'Soglia standard: dopo 4 sessioni guidate si adatta a te.' };
+  const accidents = xs.filter(s => s.accident).length;
+  let peak = current, reason = 'Soglia stabile: va bene così.';
+  if (accidents >= 2) { peak = Math.max(THRESHOLD_MIN, current - 1); reason = `Nelle ultime ${xs.length} sessioni sei venuto prima del previsto ${accidents} volte: ti fermo un livello prima.`; }
+  else if (xs.length >= 6 && accidents === 0 && xs.every(s => s.peakLevel === current && (s.edgeCycles || 0) >= (protocolById(s.protocolId)?.cycles || 1))) {
+    peak = Math.min(THRESHOLD_MAX, current + 1);
+    if (peak > current) reason = 'Sei sessioni di fila con tutti gli stop retti: ti lascio salire un livello in più.';
+  }
+  return { peak, resume: peak - 3, auto: true, reason };
+}
+
+// ---------- Controllo nel tempo ----------
+// Per ogni periodo: minuti della prima salita fino alla soglia, stop retti, quota di sessioni finite prima del previsto.
+export function controlRows(guided, periods) {
+  return periods.map(p => {
+    const xs = guided.filter(s => { const d = new Date(s.date); return d >= p.a && d < p.b; });
+    const climbs = xs.filter(s => s.climbSec > 0).map(s => s.climbSec / 60);
+    const avg = v => (v.length ? round1(v.reduce((a, b) => a + b, 0) / v.length) : null);
+    return { ...p, n: xs.length, climbMin: avg(climbs), cycles: avg(xs.map(s => s.edgeCycles || 0)), accidentPct: xs.length ? Math.round(100 * xs.filter(s => s.accident).length / xs.length) : null };
+  });
+}
+
+// ---------- Qualità dell'erezione nelle sessioni (1–5) ----------
+// Avviso se la media delle ultime 4 settimane è almeno 1 punto sotto quella delle 8 precedenti (almeno 5 casi per parte).
+export function erectionTrend(sessions, now = new Date()) {
+  const xs = sessions.filter(s => s.erection >= 1 && s.erection <= 5);
+  const t4 = addDays(now, -28), t12 = addDays(now, -84);
+  const recent = xs.filter(s => new Date(s.date) >= t4).map(s => s.erection);
+  const before = xs.filter(s => new Date(s.date) >= t12 && new Date(s.date) < t4).map(s => s.erection);
+  const avg = v => (v.length ? round1(v.reduce((a, b) => a + b, 0) / v.length) : null);
+  const r = avg(recent), b = avg(before);
+  const drop = recent.length >= 5 && before.length >= 5 && b - r >= 1;
+  return { recent: r, before: b, nRecent: recent.length, nBefore: before.length, drop, answered: xs.length };
+}
+
+// ---------- Voce rapida ----------
+// Valori tipici delle ultime dieci sessioni da solo: mediana dei numeri, ritmo più frequente.
+export function quickDefaults(sessions) {
+  const xs = [...sessions].filter(s => s.kind !== 'partner').sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 10);
+  const med = (f, d) => { const v = xs.map(f).filter(x => typeof x === 'number').sort((a, b) => a - b); return v.length ? v[Math.floor((v.length - 1) / 2)] : d; };
+  const paces = xs.map(s => s.pace).filter(Boolean);
+  const pace = ['normale', 'calma', 'intensa'].sort((a, b) => paces.filter(x => x === b).length - paces.filter(x => x === a).length)[0];
+  return { durationMin: med(s => s.durationMin, 15), intensity: med(s => s.intensity, 7), satisfaction: med(s => s.satisfaction, 7), pace, n: xs.length };
+}
+
+// ---------- Sorprendimi ----------
+// Ogni toy o contenuto riceve un valore campionato: media delle intensità con un prior di 2 sessioni a 6,
+// più rumore che si stringe con i dati. Vince il più alto: chi è poco provato ha ancora le sue occasioni.
+function sampleScore(intensities) {
+  const n = intensities.length, m = (intensities.reduce((a, b) => a + b, 0) + 12) / (n + 2);
+  return m + gauss() * 2 / Math.sqrt(n + 2);
+}
+export function surprise(ctx, techIds, { pToy = 0.7, pContent = 0.8 } = {}) {
+  const pair = suggestPair(ctx.guided, techIds).pick;
+  const tech = TECHNIQUES.find(t => t.id === pair.techId) || null;
+  const byIds = (key, id) => ctx.sessions.filter(s => s.intensity && s[key]?.includes(id)).map(s => s.intensity);
+  const best = (items, key) => items.map(x => ({ x, v: sampleScore(byIds(key, x.id)) })).sort((a, b) => b.v - a.v)[0]?.x || null;
+  const active = ctx.toys.filter(t => t.attivo !== false);
+  const needed = tech?.richiede ? active.filter(t => tech.richiede.includes(t.tipo)) : null;
+  const toy = needed?.length ? best(needed, 'toyIds') : active.length && Math.random() < pToy ? best(active, 'toyIds') : null;
+  const content = ctx.library.length && Math.random() < pContent ? best(ctx.library, 'libraryIds') : null;
+  return { protocolId: pair.protocolId, techId: pair.techId, toy, content };
 }

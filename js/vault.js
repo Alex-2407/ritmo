@@ -1,11 +1,12 @@
 // Stato dell'app: un unico documento JSON cifrato. Ogni record ha id e updatedAt,
 // così due dispositivi possono unire le modifiche record per record.
 import * as db from './db.js';
-import { KDF_ITER, b64, unb64, deriveKey, encryptJSON, decryptJSON, randomBytes, vaultAAD } from './crypto.js';
+import { KDF_ITER, b64, unb64, deriveKey, encryptJSON, decryptJSON, encryptBytes, decryptBytes, randomBytes, vaultAAD } from './crypto.js';
 
-// schema 2 (v2): library, fantasies e toys. normalize() le crea se mancano, così un archivio v1 si apre senza perdite.
-export const SCHEMA = 2;
-export const COLLS = ['sessions', 'checkins', 'kegel', 'health', 'ideas', 'trophies', 'settings', 'library', 'fantasies', 'toys'];
+// schema 2 (v2): library, fantasies e toys. schema 3 (v3): protocols. normalize() crea le collezioni mancanti,
+// così un archivio vecchio si apre senza perdite.
+export const SCHEMA = 3;
+export const COLLS = ['sessions', 'checkins', 'kegel', 'health', 'ideas', 'trophies', 'settings', 'library', 'fantasies', 'toys', 'protocols'];
 const LOCAL_AAD = 'ritmo/v1/local';
 
 let key = null, salt = null, iter = KDF_ITER, data = null, keyDate = 0; // keyDate: quando è stata impostata la passphrase attuale
@@ -105,10 +106,14 @@ export const settings = () => data.settings.main;
 export const saveSettings = patch => put('settings', { ...settings(), ...patch });
 
 // --- unione (sync e import) ---
+// Unisce anche le collezioni che questa versione non conosce: un client vecchio non cancella i dati di uno più nuovo.
+const isColl = (d, c) => d[c] && typeof d[c] === 'object' && !Array.isArray(d[c]);
 export function mergeData(a, b) {
   const out = normalize(structuredClone(a));
   b = normalize(b);
-  for (const c of COLLS) {
+  const colls = new Set([...COLLS, ...Object.keys(b).filter(c => isColl(b, c))]);
+  for (const c of colls) {
+    out[c] ??= {};
     for (const [id, rec] of Object.entries(b[c])) {
       const mine = out[c][id];
       if (!mine || (rec.updatedAt || 0) > (mine.updatedAt || 0)) out[c][id] = rec;
@@ -124,10 +129,14 @@ export async function mergeIn(other) {
 // Passa a una chiave diversa (cambio passphrase, o chiave di un altro dispositivo).
 export async function rekey(newKey, newSalt, newIter = KDF_ITER, newKeyDate = Date.now()) {
   const local = await getLocal();
+  // I file della voce personale sono cifrati con la chiave: li leggo con quella vecchia e li ricifro con la nuova.
+  const audio = [];
+  for (const v of local.voice || []) { try { audio.push([v.id, await readAudio(v.id)]); } catch { } }
   if (key) previous.push({ key, salt: b64(salt), iter });
   key = newKey; salt = newSalt; iter = newIter; keyDate = newKeyDate;
   await persist();
   await setLocal(local);
+  for (const [id, bytes] of audio) await writeAudio(id, bytes);
 }
 export async function changePassphrase(newPass) {
   const s = randomBytes(16);
@@ -159,3 +168,16 @@ export async function wipeDevice() {
   await db.clearAll();
   lock();
 }
+
+// --- file audio della voce personale: solo su questo dispositivo, cifrati, mai nella sync ---
+const audioAAD = id => `ritmo/audio/${id}`;
+export async function writeAudio(id, bytes) {
+  await db.set(`audio:${id}`, await encryptBytes(key, bytes, audioAAD(id)));
+}
+async function readAudioWith(k, id) {
+  const e = await db.get(`audio:${id}`);
+  if (!e) throw new Error('File audio mancante');
+  return decryptBytes(k, e, audioAAD(id));
+}
+export const readAudio = id => readAudioWith(key, id);
+export const deleteAudio = id => db.del(`audio:${id}`);

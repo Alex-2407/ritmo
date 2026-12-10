@@ -59,13 +59,16 @@ export function localInputValue(d = new Date()) {
   return x.toISOString().slice(0, 16);
 }
 
-export function toast(msg, kind = '') {
+// action: { label, fn } facoltativa: il toast diventa toccabile e resta più a lungo.
+export function toast(msg, kind = '', action = null) {
   const host = document.getElementById('toasts');
-  const t = h('div', { class: `toast ${kind}`, role: 'status' }, msg);
+  const t = h('div', { class: `toast ${kind} ${action ? 'has-action' : ''}`, role: 'status' }, msg,
+    action ? h('button', { class: 'toast-action', onclick: () => { t.remove(); action.fn(); } }, action.label) : null);
   host.append(t);
   while (host.children.length > 3) host.firstChild.remove();
-  setTimeout(() => t.classList.add('out'), 2600);
-  setTimeout(() => t.remove(), 3100);
+  const ms = action ? 6000 : 2600;
+  setTimeout(() => t.classList.add('out'), ms);
+  setTimeout(() => t.remove(), ms + 500);
 }
 
 // Pannello modale dal basso. Restituisce una funzione per chiuderlo.

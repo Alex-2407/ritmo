@@ -188,7 +188,7 @@ async function onDataChange(what) {
   } finally { evaluating = false; }
   if (what === 'merge') return; // arriva dalla sync stessa: non rilanciarla
   clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => App.syncNow({ quiet: true }), 5000);
+  syncTimer = setTimeout(() => { syncTimer = null; App.syncNow({ quiet: true }); }, 5000);
 }
 
 // ---------- Blocco automatico ----------
@@ -196,7 +196,11 @@ let hiddenAt = 0, lastActive = Date.now();
 function doLock() { V.lock(); unsub?.(); document.querySelectorAll('.sheet-wrap,.run').forEach(e => e.remove()); App.busy = false; renderLock(); }
 const lockMs = () => (V.isUnlocked() ? (V.settings().autoLockMin || 3) : 3) * 60000;
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { hiddenAt = Date.now(); document.body.classList.add('veiled'); }
+  if (document.hidden) {
+    hiddenAt = Date.now(); document.body.classList.add('veiled');
+    // Modifiche in attesa di sync: parto subito, prima che il sistema sospenda l'app.
+    if (syncTimer && V.isUnlocked()) { clearTimeout(syncTimer); syncTimer = null; App.syncNow({ quiet: true }); }
+  }
   else {
     document.body.classList.remove('veiled');
     if (V.isUnlocked() && !App.busy && Date.now() - hiddenAt > lockMs()) doLock();

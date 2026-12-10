@@ -4,6 +4,8 @@ import { seg } from './v-log.js';
 import { icon } from './icons.js';
 import { diverging, bars } from './charts.js';
 import { renderToys, renderLibrary, renderFantasies } from './v-collections.js';
+import { CUE_MODES, EVENTS, createPlayer, unlockAudio, importVoiceFiles, listVoice, removeVoiceFile } from './cues.js';
+import { personalThresholds, erectionTrend } from './algo.js';
 
 const SUBS = [
   { id: 'benessere', label: 'Benessere', about: 'Check-in quotidiani e cosa muove la tua voglia' },
@@ -13,7 +15,7 @@ const SUBS = [
   { id: 'fantasie', label: 'Fantasie', about: 'Il tuo diario, con tag, voti e ricerca' },
   { id: 'idee', label: 'Idee', about: 'Cose da provare, obiettivi, preferiti' },
   { id: 'trofei', label: 'Trofei', about: 'Quelli sbloccati e quelli a un passo' },
-  { id: 'sicurezza', label: 'Impostazioni', about: 'Profilo, modalità discreta, blocco, passphrase, sync, backup' },
+  { id: 'sicurezza', label: 'Impostazioni', about: 'Profilo, segnali e voce, blocco, passphrase, sync, backup' },
 ];
 
 export function renderMore(main, App, setTitle) {
@@ -86,7 +88,21 @@ function morningSection(ctx) {
       : h('p', { class: 'small muted' }, 'Rispondi alla domanda nel check-in: qui vedrai l\'andamento settimana per settimana.'),
     m.absent ? h('div', { class: 'safety', role: 'note' }, h('strong', null, 'Da tenere d\'occhio'),
       h('p', null, 'Nelle ultime tre settimane non hai mai segnato un\'erezione piena al mattino. Può dipendere da sonno, stress o alcol, ma se continua per settimane è meglio parlarne col medico: a volte è il primo segnale di un problema circolatorio od ormonale.')) : null,
-    h('p', { class: 'small faint prose' }, 'Percentuale di mattine con erezione (parziale conta metà). Se mancano per settimane, parlane col medico.'));
+    h('p', { class: 'small faint prose' }, 'Percentuale di mattine con erezione (parziale conta metà). Se mancano per settimane, parlane col medico.'),
+    erectionBlock(ctx));
+}
+
+// Qualità dell'erezione segnata nelle sessioni (1–5): ultime 4 settimane contro le 8 prima.
+function erectionBlock(ctx) {
+  const e = erectionTrend(ctx.sessions);
+  if (!e.answered) return h('p', { class: 'small muted' }, "Segna anche la qualità dell'erezione nel form della sessione: qui la confronto nel tempo insieme al mattino.");
+  return h('div', { class: 'stack', 'data-erection': '' },
+    h('h3', null, 'Durante le sessioni'),
+    h('div', { class: 'stats' },
+      h('div', { class: 'stat' }, h('b', null, e.recent != null ? fmtNum(e.recent) : '–'), h('span', null, `ultime 4 settimane, su ${e.nRecent}`)),
+      h('div', { class: 'stat' }, h('b', null, e.before != null ? fmtNum(e.before) : '–'), h('span', null, `le 8 settimane prima, su ${e.nBefore}`))),
+    e.drop ? h('div', { class: 'safety', role: 'note' }, h('strong', null, 'In calo'),
+      h('p', null, "Nell'ultimo mese l'erezione nelle sessioni è di almeno un punto più debole di prima. Sonno, alcol, stress e frequenza contano; se il calo resta, o se coincide con meno erezioni al mattino, parlane col medico: è un controllo semplice e spesso utile anche per cuore e circolazione.")) : null);
 }
 
 function challengeSection(App, ctx) {
@@ -241,8 +257,8 @@ function trofei(main, App) {
 }
 
 // ---------- Sicurezza e sync ----------
-async function shareOrDownload(name, text) {
-  const file = new File([text], name, { type: 'application/json' });
+async function shareOrDownload(name, text, type = 'application/json') {
+  const file = new File([text], name, { type });
   if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   const a = h('a', { href: URL.createObjectURL(file), download: name });
   document.body.append(a); a.click(); a.remove();
@@ -261,6 +277,7 @@ async function sicurezza(main, App) {
   const owner = h('input', { type: 'text', value: sync.owner, autocapitalize: 'off' });
   const repo = h('input', { type: 'text', value: sync.repo, autocapitalize: 'off' });
   const token = h('input', { type: 'password', value: sync.token, autocomplete: 'off', placeholder: 'github_pat_…' });
+  const expires = h('input', { type: 'date', value: sync.expires || '' });
   const p1 = h('input', { type: 'password', autocomplete: 'new-password', minlength: 12 });
   const p2 = h('input', { type: 'password', autocomplete: 'new-password' });
   const fileIn = h('input', { type: 'file', accept: '.ritmo,.json,application/json', hidden: true, onchange: async () => {
@@ -283,14 +300,17 @@ async function sicurezza(main, App) {
       discreet,
       h('button', { class: 'btn primary', onclick: async () => { await V.saveSettings({ weightKg: weight.value ? Number(weight.value) : null, autoLockMin: lockMin.get(), discreet: discreet.get() }); toast('Impostazioni salvate'); App.refresh(); } }, 'Salva')),
 
+    await guidedSettings(App),
+
     h('section', { class: 'panel stack' }, h('h2', null, 'Sincronizzazione con GitHub'),
       h('p', { class: 'small muted' }, 'Su GitHub va solo il file cifrato, in un repository privato separato dal codice. Il token resta su questo dispositivo, cifrato.'),
       local.lastSync ? h('p', { class: 'small faint' }, `Ultima sincronizzazione: ${new Date(local.lastSync).toLocaleString('it')}`) : null,
       h('div', { class: 'grid2' }, field('Utente', owner), field('Repository dati', repo)),
       field('Token', token, 'Fine-grained, solo quel repository, permesso Contents: read and write.'),
+      field('Scadenza del token', expires, 'Facoltativa: quella che hai scelto su GitHub. Ti avviso in Oggi due settimane prima.'),
       h('div', { class: 'row' },
         h('button', { class: 'btn primary', onclick: async () => {
-          await V.setLocal({ ...(await V.getLocal()), sync: { owner: owner.value.trim(), repo: repo.value.trim(), path: 'data/vault.json', token: token.value.trim() } });
+          await V.setLocal({ ...(await V.getLocal()), sync: { owner: owner.value.trim(), repo: repo.value.trim(), path: 'data/vault.json', token: token.value.trim(), expires: expires.value || null } });
           await App.syncNow();
         } }, 'Salva e sincronizza'),
         local.sync ? h('button', { class: 'btn ghost', onclick: async () => { const l = await V.getLocal(); delete l.sync; await V.setLocal(l); toast('Sincronizzazione disattivata su questo dispositivo'); App.refresh(); } }, 'Disattiva') : null)),
@@ -300,6 +320,10 @@ async function sicurezza(main, App) {
       h('div', { class: 'row' },
         h('button', { class: 'btn', onclick: async () => shareOrDownload(`ritmo-backup-${dayKey()}.ritmo`, JSON.stringify(await V.envelope())) }, 'Esporta backup'),
         h('button', { class: 'btn', onclick: () => fileIn.click() }, 'Importa backup'), fileIn)),
+
+    h('section', { class: 'panel stack' }, h('h2', null, 'Esporta in chiaro'),
+      h('p', { class: 'small muted' }, 'Tutti i dati leggibili (JSON) e le sessioni in CSV, per analizzarli da te. Il file NON è cifrato: chi lo trova legge tutto.'),
+      h('button', { class: 'btn', onclick: () => exportPlain(App) }, 'Esporta in chiaro')),
 
     h('section', { class: 'panel stack' }, h('h2', null, 'Cambia passphrase'),
       h('form', { class: 'stack', onsubmit: async e => {
@@ -321,4 +345,55 @@ async function sicurezza(main, App) {
           await V.wipeDevice(); location.hash = ''; location.reload();
         }
       } }, 'Cancella i dati locali'))));
+}
+
+// ---------- Sessione guidata: segnali, soglia, voce personale ----------
+async function guidedSettings(App) {
+  const V = App.V;
+  const st = V.settings();
+  const cues = seg(CUE_MODES, st.cues || 'suoni');
+  const auto = personalThresholds(App.ctx().guided, 'auto');
+  const thr = seg([['auto', `Auto (${auto.peak})`], [6, '6'], [7, '7'], [8, '8'], [9, '9']], st.threshold || 'auto');
+  const files = h('div', { class: 'list' });
+  const fileIn = h('input', { type: 'file', accept: 'audio/*,.m4a,.mp3,.wav,.aac,.ogg', multiple: true, hidden: true, 'data-voice-input': '', onchange: async () => {
+    const r = await importVoiceFiles([...fileIn.files]);
+    fileIn.value = '';
+    toast(`${r.done.length} file importati${r.skipped.length ? `, ${r.skipped.length} scartati: ${r.skipped.join('; ')}` : ''}`, r.skipped.length ? 'error' : '');
+    drawFiles();
+  } });
+  const drawFiles = async () => {
+    clear(files);
+    const list = await listVoice();
+    if (!list.length) { files.append(h('p', { class: 'hint' }, 'Nessun file. Nomi accettati: ' + EVENTS.map(e => e.id).join(', ') + ', con un numero se ne hai più di uno (fermati-2.m4a).')); return; }
+    for (const ev of EVENTS) {
+      const xs = list.filter(v => v.event === ev.id);
+      if (!xs.length) continue;
+      for (const v of xs) files.append(h('div', { class: 'item', style: 'cursor:default' },
+        h('div', null, v.name, h('div', { class: 'meta' }, `${ev.label}, ${Math.round(v.size / 1024)} kB`)),
+        h('button', { class: 'btn ghost small', 'aria-label': `Elimina ${v.name}`, onclick: async () => { await removeVoiceFile(v.id); drawFiles(); } }, 'Elimina')));
+    }
+  };
+  drawFiles();
+  return h('section', { class: 'panel stack' }, h('h2', null, 'Sessione guidata'),
+    field('Segnali', cues, 'Su iPhone il telefono non vibra: suoni o voce ti dicono quando fermarti senza guardare lo schermo.'),
+    h('button', { class: 'btn ghost small', style: 'justify-self:start', onclick: async () => { unlockAudio(); const p = await createPlayer(cues.get()); p.play('fermati'); setTimeout(() => p.destroy(), 4000); } }, 'Prova il segnale di stop'),
+    field('Soglia di stop', thr, auto.reason),
+    h('button', { class: 'btn primary', style: 'justify-self:start', onclick: async () => { await V.saveSettings({ cues: cues.get(), threshold: thr.get() }); toast('Impostazioni salvate'); } }, 'Salva'),
+    h('h3', null, 'Voce personale'),
+    h('p', { class: 'small muted prose' }, 'I tuoi file audio per ogni momento della sessione. Restano solo su questo dispositivo, cifrati con la tua passphrase, e non vanno su GitHub. Per usarli scegli "Voce personale" nei segnali; dove manca un file suona il tono.'),
+    files,
+    h('button', { class: 'btn', style: 'justify-self:start', onclick: () => fileIn.click() }, 'Importa file audio'), fileIn);
+}
+
+// ---------- Esportazione in chiaro ----------
+const csvCell = v => { const s = v == null ? '' : Array.isArray(v) ? v.join('|') : String(v); return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+async function exportPlain(App) {
+  if (!(await confirmSheet('Esportare in chiaro?', 'Il file non è cifrato. Salvalo solo dove nessun altro può aprirlo e cancellalo quando hai finito.', 'Esporta', { danger: true }))) return;
+  const V = App.V;
+  const out = {};
+  for (const c of V.COLLS) out[c] = V.list(c);
+  await shareOrDownload(`ritmo-dati-in-chiaro-${dayKey()}.json`, JSON.stringify(out, null, 2));
+  const cols = ['date', 'kind', 'durationMin', 'pace', 'orgasm', 'intensity', 'satisfaction', 'edgeCycles', 'protocolId', 'techniqueId', 'peakLevel', 'climbSec', 'accident', 'erection', 'quantity', 'recovery', 'stimuli', 'toyIds', 'libraryIds', 'fantasyIds', 'notes'];
+  const rows = V.list('sessions').sort((a, b) => a.date.localeCompare(b.date)).map(s => cols.map(c => csvCell(s[c])).join(','));
+  setTimeout(() => shareOrDownload(`ritmo-sessioni-${dayKey()}.csv`, [cols.join(','), ...rows].join('\n'), 'text/csv'), 600);
 }
