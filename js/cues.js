@@ -43,6 +43,9 @@ export function unlockAudio() {
   try { speechSynthesis?.getVoices(); } catch { }
 }
 
+// Il metronomo usa lo stesso contesto audio, già sbloccato dal tocco su "Inizia".
+export const audioCtx = () => ac;
+
 function playTones(seq) {
   if (!ac || !seq?.length) return;
   let t = ac.currentTime + 0.02;

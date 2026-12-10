@@ -3,9 +3,10 @@
 // cool (pausa: si raffredda e respira 4-6), final (incandescente).
 import { h } from './util.js';
 
+// Palette "Alcova": prugna, vino, rossore, candela, luna.
 const C = {
-  track: [44, 31, 28], deep: [122, 15, 29], red: [229, 35, 58], hot: [255, 90, 104], white: [255, 214, 214],
-  steel: [140, 154, 171], steelDeep: [42, 51, 64], cold: [11, 12, 15], bg: [10, 7, 8],
+  track: [46, 31, 39], deep: [107, 31, 58], red: [228, 120, 140], hot: [255, 154, 171], white: [255, 228, 210],
+  steel: [154, 168, 224], steelDeep: [28, 33, 66], cold: [11, 11, 20], bg: [17, 11, 15],
 };
 const mix = (a, b, t) => a.map((x, i) => Math.round(x + (b[i] - x) * t));
 const rgb = (c, a = 1) => `rgb(${c[0]} ${c[1]} ${c[2]} / ${a})`;
@@ -24,7 +25,8 @@ function breath(t) {
 }
 
 // peak/resume: soglie personali della sessione (algo.personalThresholds).
-export function createRing({ peak: PEAK = 8, resume: RESUME = 5 } = {}) {
+// externalBeat: il battito lo dà il metronomo (pulse()), l'anello non ne genera uno suo.
+export function createRing({ peak: PEAK = 8, resume: RESUME = 5, externalBeat = false } = {}) {
   const canvas = h('canvas', { 'aria-hidden': 'true' });
   const num = h('b');
   const cap = h('small');
@@ -44,6 +46,7 @@ export function createRing({ peak: PEAK = 8, resume: RESUME = 5 } = {}) {
   ro.observe(el);
 
   function bpm() {
+    if (externalBeat) return 0;
     if (st.mode === 'final') return 150;
     if (st.mode === 'climb') return 54 + st.shown * 9;
     if (st.mode === 'warm') return 48;
@@ -151,6 +154,8 @@ export function createRing({ peak: PEAK = 8, resume: RESUME = 5 } = {}) {
       if (st.mode === 'climb' && st.level >= PEAK) el.dataset.hot = ''; else delete el.dataset.hot;
       if (reduce) requestAnimationFrame(draw);
     },
+    // Un colpo del metronomo: un'onda che si allarga dall'anello.
+    pulse() { if (!reduce) st.ripples.push({ t: performance.now(), c: st.mode === 'final' ? C.hot : levelColor(st.shown) }); },
     destroy() { cancelAnimationFrame(raf); ro.disconnect(); },
   };
 }

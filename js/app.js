@@ -1,5 +1,6 @@
 import * as V from './vault.js';
 import * as Sync from './sync.js';
+import * as Bio from './bio.js';
 import { h, clear, toast, sheet, field, transition, fmtDay } from './util.js';
 import { icon, mark } from './icons.js';
 import { buildContext, evaluateTrophies, TROPHIES } from './algo.js';
@@ -71,7 +72,18 @@ function unlockView() {
   const pass = h('input', { type: 'password', autocomplete: 'current-password', name: 'password', placeholder: 'Passphrase', 'aria-label': 'Passphrase', required: true });
   const btn = h('button', { class: 'btn primary block' }, 'Sblocca');
   const err = errLine();
-  lockFrame(h('form', {
+  // Face ID: se attivo è il modo principale, la passphrase resta sotto.
+  const bioBox = h('div', { class: 'bio', hidden: true });
+  const bioBtn = h('button', { type: 'button', class: 'btn primary block', 'data-bio': '', onclick: async () => {
+    err.textContent = ''; bioBtn.disabled = true;
+    let p;
+    try { p = await Bio.passphrase(); }
+    catch (ex) { err.textContent = ex.name === 'NotAllowedError' ? 'Face ID annullato. Riprova o usa la passphrase.' : ex.message; bioBtn.disabled = false; return; }
+    try { await V.unlock(p); afterUnlock(); }
+    catch { await Bio.disable(); bioBox.hidden = true; err.textContent = 'La passphrase è cambiata: sblocca a mano e riattiva Face ID nelle impostazioni.'; pass.focus(); }
+  } }, 'Sblocca con Face ID');
+  bioBox.append(bioBtn);
+  lockFrame(bioBox, h('form', {
     onsubmit: async e => {
       e.preventDefault(); btn.disabled = true; btn.textContent = 'Sblocco…'; err.textContent = '';
       try { await V.unlock(pass.value); afterUnlock(); }
@@ -80,7 +92,10 @@ function unlockView() {
   },
   h('input', { type: 'text', autocomplete: 'username', name: 'username', value: 'ritmo', hidden: true }),
   pass, btn, err));
-  setTimeout(() => pass.focus(), 50);
+  Bio.enabled().then(on => {
+    if (!on) return setTimeout(() => pass.focus(), 50);
+    bioBox.hidden = false; btn.classList.remove('primary'); bioBtn.focus();
+  });
 }
 
 function createView() {
@@ -183,8 +198,7 @@ async function onDataChange(what) {
     const ctx = App.ctx();
     const fresh = evaluateTrophies(ctx, V.list('trophies'));
     for (const t of fresh) await V.put('trophies', { id: t.id, unlockedAt: new Date().toISOString() });
-    if (fresh.length === 1) toast(`Trofeo sbloccato: ${fresh[0].name}`);
-    else if (fresh.length > 1) toast(`${fresh.length} trofei sbloccati`);
+    for (const t of fresh) toast(t.name, 'trophy');
   } finally { evaluating = false; }
   if (what === 'merge') return; // arriva dalla sync stessa: non rilanciarla
   clearTimeout(syncTimer);

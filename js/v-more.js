@@ -6,6 +6,8 @@ import { diverging, bars } from './charts.js';
 import { renderToys, renderLibrary, renderFantasies } from './v-collections.js';
 import { CUE_MODES, EVENTS, createPlayer, unlockAudio, importVoiceFiles, listVoice, removeVoiceFile } from './cues.js';
 import { personalThresholds, erectionTrend } from './algo.js';
+import { METRO_PATTERNS, METRO_SOUNDS, METRO_BASE } from './metronome.js';
+import * as Bio from './bio.js';
 
 const SUBS = [
   { id: 'benessere', label: 'Benessere', about: 'Check-in quotidiani e cosa muove la tua voglia' },
@@ -15,7 +17,7 @@ const SUBS = [
   { id: 'fantasie', label: 'Fantasie', about: 'Il tuo diario, con tag, voti e ricerca' },
   { id: 'idee', label: 'Idee', about: 'Cose da provare, obiettivi, preferiti' },
   { id: 'trofei', label: 'Trofei', about: 'Quelli sbloccati e quelli a un passo' },
-  { id: 'sicurezza', label: 'Impostazioni', about: 'Profilo, segnali e voce, blocco, passphrase, sync, backup' },
+  { id: 'sicurezza', label: 'Impostazioni', about: 'Profilo, Face ID, segnali, voce e metronomo, sync, backup' },
 ];
 
 export function renderMore(main, App, setTitle) {
@@ -300,6 +302,8 @@ async function sicurezza(main, App) {
       discreet,
       h('button', { class: 'btn primary', onclick: async () => { await V.saveSettings({ weightKg: weight.value ? Number(weight.value) : null, autoLockMin: lockMin.get(), discreet: discreet.get() }); toast('Impostazioni salvate'); App.refresh(); } }, 'Salva')),
 
+    await bioSettings(App),
+
     await guidedSettings(App),
 
     h('section', { class: 'panel stack' }, h('h2', null, 'Sincronizzazione con GitHub'),
@@ -332,7 +336,10 @@ async function sicurezza(main, App) {
         if (p1.value !== p2.value) return toast('Le due passphrase non coincidono.', 'error');
         await V.changePassphrase(p1.value);
         p1.value = p2.value = '';
-        toast('Passphrase cambiata. Sugli altri dispositivi ti verrà chiesta alla prossima sincronizzazione.');
+        const hadBio = await Bio.enabled();
+        await Bio.disable();
+        toast(`Passphrase cambiata. Sugli altri dispositivi ti verrà chiesta alla prossima sincronizzazione.${hadBio ? ' Riattiva Face ID.' : ''}`);
+        if (hadBio) App.refresh();
         App.syncNow({ quiet: true });
       } },
       h('input', { type: 'text', autocomplete: 'username', name: 'username', value: 'ritmo', hidden: true }),
@@ -347,6 +354,41 @@ async function sicurezza(main, App) {
       } }, 'Cancella i dati locali'))));
 }
 
+// ---------- Face ID ----------
+// Due passi, perché Safari accetta la richiesta biometrica solo subito dopo un tocco:
+// prima verifico la passphrase (lento), poi un secondo tocco crea la passkey.
+async function bioSettings(App) {
+  if (!(await Bio.available())) return null;
+  const sec = h('section', { class: 'panel stack' });
+  const draw = async () => {
+    clear(sec);
+    sec.append(h('h2', null, 'Face ID'));
+    if (await Bio.enabled()) {
+      sec.append(h('p', { class: 'small muted prose' }, 'Attivo: all\'apertura basta il volto. La passphrase resta valida come riserva.'),
+        h('button', { class: 'btn ghost', style: 'justify-self:start', onclick: async () => { await Bio.disable(); toast('Face ID disattivato su questo dispositivo'); draw(); } }, 'Disattiva Face ID'));
+      return;
+    }
+    const pass = h('input', { type: 'password', autocomplete: 'current-password', name: 'password', 'aria-label': 'Passphrase attuale' });
+    const go = h('button', { class: 'btn primary', hidden: true, 'data-bio-enable': '' }, 'Attiva Face ID');
+    const check = h('button', { class: 'btn', 'data-bio-check': '' }, 'Continua');
+    let ok = '';
+    check.onclick = async () => {
+      check.disabled = true;
+      try { await App.V.keyForEnvelope(await App.V.envelope(), pass.value); ok = pass.value; check.hidden = true; go.hidden = false; go.focus(); }
+      catch { toast('Passphrase errata.', 'error'); }
+      finally { check.disabled = false; }
+    };
+    go.onclick = async () => {
+      try { await Bio.enable(ok); ok = ''; toast('Face ID attivo'); draw(); }
+      catch (e) { toast(e.name === 'NotAllowedError' ? 'Face ID annullato.' : e.message, 'error'); }
+    };
+    sec.append(h('p', { class: 'small muted prose' }, 'Apri l\'archivio col volto invece di scrivere la passphrase. Resta tutto su questo dispositivo: la passphrase viene cifrata con un segreto che la passkey rilascia solo dopo Face ID.'),
+      field('Passphrase attuale', pass), h('div', { class: 'row' }, check, go));
+  };
+  await draw();
+  return sec;
+}
+
 // ---------- Sessione guidata: segnali, soglia, voce personale ----------
 async function guidedSettings(App) {
   const V = App.V;
@@ -354,6 +396,11 @@ async function guidedSettings(App) {
   const cues = seg(CUE_MODES, st.cues || 'suoni');
   const auto = personalThresholds(App.ctx().guided, 'auto');
   const thr = seg([['auto', `Auto (${auto.peak})`], [6, '6'], [7, '7'], [8, '8'], [9, '9']], st.threshold || 'auto');
+  const metroOn = toggle('Metronomo', st.metroOn !== false, 'Un battito che detta la velocità: sale col livello, si ferma allo stop, accelera nel finale. In sessione lo accendi e spegni toccando "ritmo".');
+  const metroSound = seg(METRO_SOUNDS, st.metroSound || 'battito');
+  const metroPattern = seg(METRO_PATTERNS, st.metroPattern || 'sale');
+  const metroBase = h('input', { type: 'number', min: METRO_BASE.min, max: METRO_BASE.max, inputmode: 'numeric', value: st.metroBase || METRO_BASE.def });
+  const dimRun = toggle('Luce bassa', !!st.dimRun, 'La sessione parte con lo schermo attenuato, per il buio.');
   const files = h('div', { class: 'list' });
   const fileIn = h('input', { type: 'file', accept: 'audio/*,.m4a,.mp3,.wav,.aac,.ogg', multiple: true, hidden: true, 'data-voice-input': '', onchange: async () => {
     const r = await importVoiceFiles([...fileIn.files]);
@@ -378,7 +425,14 @@ async function guidedSettings(App) {
     field('Segnali', cues, 'Su iPhone il telefono non vibra: suoni o voce ti dicono quando fermarti senza guardare lo schermo.'),
     h('button', { class: 'btn ghost small', style: 'justify-self:start', onclick: async () => { unlockAudio(); const p = await createPlayer(cues.get()); p.play('fermati'); setTimeout(() => p.destroy(), 4000); } }, 'Prova il segnale di stop'),
     field('Soglia di stop', thr, auto.reason),
-    h('button', { class: 'btn primary', style: 'justify-self:start', onclick: async () => { await V.saveSettings({ cues: cues.get(), threshold: thr.get() }); toast('Impostazioni salvate'); } }, 'Salva'),
+    metroOn, field('Suono del battito', metroSound), field('Andamento', metroPattern, 'Costante: sale solo col livello. A onde: accelera e rallenta. A strappi: ogni tanto quattro colpi veloci.'),
+    field('Battiti al minuto di partenza', metroBase, `Da ${METRO_BASE.min} a ${METRO_BASE.max}. A ogni livello di eccitazione si aggiungono 7 battiti.`),
+    dimRun,
+    h('button', { class: 'btn primary', style: 'justify-self:start', onclick: async () => {
+      const base = Math.round(Math.min(METRO_BASE.max, Math.max(METRO_BASE.min, Number(metroBase.value) || METRO_BASE.def)));
+      await V.saveSettings({ cues: cues.get(), threshold: thr.get(), metroOn: metroOn.get(), metroSound: metroSound.get(), metroPattern: metroPattern.get(), metroBase: base, dimRun: dimRun.get() });
+      metroBase.value = base; toast('Impostazioni salvate');
+    } }, 'Salva'),
     h('h3', null, 'Voce personale'),
     h('p', { class: 'small muted prose' }, 'I tuoi file audio per ogni momento della sessione. Restano solo su questo dispositivo, cifrati con la tua passphrase, e non vanno su GitHub. Per usarli scegli "Voce personale" nei segnali; dove manca un file suona il tono.'),
     files,

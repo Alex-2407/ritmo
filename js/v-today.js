@@ -6,6 +6,7 @@ import { runGuided, runKegel } from './v-guide.js';
 import { openCheckin, trophyCard } from './v-more.js';
 import { icon } from './icons.js';
 import { toysToClean, markClean } from './v-collections.js';
+import { openRecap, recapIsNew } from './v-recap.js';
 
 const row = (title, sub, side, onclick, cls = '') =>
   h('button', { class: cls, onclick }, h('strong', null, title), h('span', { class: 'sub' }, sub), h('span', { class: 'side' }, side));
@@ -53,6 +54,8 @@ export function renderToday(main, App) {
             h('span', null, tech && !App.discreet() ? `con ${tech.nome.toLowerCase()}` : null, tech && !App.discreet() ? h('br') : null, `${sug.warmup} min di riscaldamento, ${sug.cycles} stop`),
             h('span', { class: 'go' }, 'Inizia'))),
         h('div', { class: 'rows' },
+          ...(recapIsNew(App.V.settings()) ? [row(h('span', null, 'La tua settimana', h('span', { class: 'badge' }, 'nuovo')), 'Il riepilogo a schede, un minuto',
+            icon('next'), () => openRecap(App, { runGuided }), 'recap-row')] : []),
           row('Registra', App.say('Una sessione in pochi secondi', 'Una voce in pochi secondi'), icon('plus'), () => openSessionForm(App)),
           row('Voce rapida', 'Un tocco, con i tuoi valori tipici', icon('check'), () => quickLog(App), 'quick-log'),
           row('Check-in', checkedIn ? 'Fatto oggi, tocca per modificare' : App.say('Voglia, energia, sonno, erezione', 'Energia, umore, sonno'),

@@ -62,6 +62,8 @@ export function localInputValue(d = new Date()) {
 // action: { label, fn } facoltativa: il toast diventa toccabile e resta più a lungo.
 export function toast(msg, kind = '', action = null) {
   const host = document.getElementById('toasts');
+  // Trofei: una sola notifica che si aggiorna, invece di una pila.
+  if (kind === 'trophy') return trophyToast(host, msg);
   const t = h('div', { class: `toast ${kind} ${action ? 'has-action' : ''}`, role: 'status' }, msg,
     action ? h('button', { class: 'toast-action', onclick: () => { t.remove(); action.fn(); } }, action.label) : null);
   host.append(t);
@@ -69,6 +71,21 @@ export function toast(msg, kind = '', action = null) {
   const ms = action ? 6000 : 2600;
   setTimeout(() => t.classList.add('out'), ms);
   setTimeout(() => t.remove(), ms + 500);
+}
+
+const trophyNames = [];
+let trophyEl = null, trophyTimer = 0;
+function trophyToast(host, name) {
+  trophyNames.push(name);
+  const n = trophyNames.length;
+  const text = n === 1 ? `Trofeo sbloccato: ${name}` : n <= 3 ? `${n} trofei sbloccati: ${trophyNames.join(', ')}` : `${n} trofei sbloccati: ${trophyNames.slice(-2).join(', ')} e altri ${n - 2}`;
+  if (trophyEl?.isConnected) { trophyEl.textContent = text; trophyEl.classList.remove('bump'); void trophyEl.offsetWidth; trophyEl.classList.add('bump'); }
+  else { trophyEl = h('div', { class: 'toast t-trophy', role: 'status' }, text); host.append(trophyEl); }
+  clearTimeout(trophyTimer);
+  trophyTimer = setTimeout(() => {
+    const el = trophyEl; trophyNames.length = 0; trophyEl = null;
+    el?.classList.add('out'); setTimeout(() => el?.remove(), 500);
+  }, 3600);
 }
 
 // Pannello modale dal basso. Restituisce una funzione per chiuderlo.

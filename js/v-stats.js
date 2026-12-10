@@ -1,4 +1,6 @@
 import { h, clear, addDays, startOfWeek, fmtDay, fmtMonth, round1, fmtNum } from './util.js';
+import { openRecap } from './v-recap.js';
+import { runGuided } from './v-guide.js';
 import { kcal, timeAnalysis, restAnalysis, armStats, longestStreak, bestFactors, MIN_CASES, controlRows } from './algo.js';
 import { TECHNIQUES } from './techniques.js';
 import { heatmap, bars, line, ranking } from './charts.js';
@@ -109,7 +111,10 @@ export function renderStats(main, App) {
       })() : null,
     );
   };
-  main.append(h('div', { class: 'stack' }, seg(RANGES, range, v => { range = v; draw(); }), body));
+  main.append(h('div', { class: 'stack' },
+    h('div', { class: 'row between' }, seg(RANGES, range, v => { range = v; draw(); }),
+      h('button', { class: 'btn small', 'data-recap': '', onclick: () => openRecap(App, { runGuided }) }, 'Rivedi la settimana')),
+    body));
   draw();
 }
 

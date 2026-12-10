@@ -5,13 +5,15 @@ import { icon } from './icons.js';
 import { openSessionForm } from './v-log.js';
 import { createRing } from './ring.js';
 import { createPlayer, unlockAudio } from './cues.js';
+import { createMetronome } from './metronome.js';
+import { afterglow } from './v-glow.js';
 
 const TEXT = {
-  prep: 'Telefono in silenzioso, porta chiusa, lubrificante a portata di mano. Tre respiri lenti con la pancia, poi parti.',
-  riscaldamento: 'Non puntare subito al pene: cosce, inguine, testicoli, perineo. Lascia che l\'erezione arrivi da sola e tieni il ritmo lento.',
-  crescita: peak => `Masturbati e aumenta il ritmo poco alla volta. Segna il livello ogni volta che l'eccitazione sale: a ${peak} ti fermo io.`,
-  pausa: resume => `Togli la mano. Espira a lungo e rilassa il pavimento pelvico, come per far uscire l'ultima goccia di pipì. Segna il livello mentre scende: a ${resume} riparti.`,
-  finale: 'Adesso non ti fermare. Ritmo pieno, respiro profondo: lascia arrivare l\'orgasmo e senti le contrazioni fino all\'ultima.',
+  prep: 'Porta chiusa, telefono muto, lubrificante a portata di mano. Spogliati, mettiti comodo e fai tre respiri lenti con la pancia.',
+  riscaldamento: 'Non andare subito sul cazzo. Accarezza cosce, inguine, palle e perineo, piano. Lascia che diventi duro da solo.',
+  crescita: peak => `Prendilo in mano e sali senza fretta, seguendo il battito. Ogni volta che il piacere cresce segna il livello: a ${peak} ti fermo io.`,
+  pausa: resume => `Mani via. Espira lungo e lascia andare il pavimento pelvico. Senti il piacere che scende e segnalo: a ${resume} riparti.`,
+  finale: 'Adesso è tuo. Non fermarti più: ritmo pieno, respiro profondo, e quando arriva lascialo esplodere fino all\'ultima contrazione.',
 };
 const EXTRA = {
   lento: 'Presa leggera e metà della velocità che useresti di solito, con l\'attenzione su glande e frenulo.',
@@ -43,7 +45,28 @@ function runGuided(App, proto, tech = null, extras = {}) {
   // App.lastCue: l'ultimo segnale e come è stato dato (lo leggono i test).
   const cue = ev => { if (!player) { pending = ev; return; } App.lastCue = { event: ev, how: player.play(ev) }; };
   App.busy = true;
-  const ring = createRing({ peak: PEAK, resume: RESUME });
+  const ring = createRing({ peak: PEAK, resume: RESUME, externalBeat: true });
+  // Aura a tutto schermo: colore dalla fase (CSS), calore dal livello (--heat), un lampo a ogni battito.
+  const beatEl = h('i', { class: 'beat' });
+  const aura = h('div', { class: 'aura', 'aria-hidden': 'true' }, h('i', { class: 'a1' }), h('i', { class: 'a2' }), h('i', { class: 'a3' }), beatEl);
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const metroBtn = h('button', { class: 'metro', 'aria-pressed': String(settings.metroOn !== false), 'aria-label': 'Metronomo', onclick: () => {
+    const on = metro.toggle(); metroBtn.setAttribute('aria-pressed', String(on)); drawMetro();
+  } }, h('i'), h('span'));
+  const drawMetro = () => { metroBtn.lastChild.textContent = metro.on && metro.bpm ? `${metro.bpm} bpm` : metro.on ? 'ritmo' : 'ritmo spento'; };
+  const metro = createMetronome({
+    on: settings.metroOn !== false, sound: settings.metroSound || 'battito', pattern: settings.metroPattern || 'sale', base: settings.metroBase || 60,
+    onBeat: bpm => {
+      ring.pulse(); drawMetro();
+      metroBtn.classList.remove('tick'); void metroBtn.offsetWidth; metroBtn.classList.add('tick');
+      if (!reduce) beatEl.animate([{ opacity: 0, transform: 'scale(.8)' }, { opacity: .9, transform: 'scale(1)', offset: .25 }, { opacity: 0, transform: 'scale(1.15)' }],
+        { duration: Math.min(700, 60000 / bpm * .9), easing: 'ease-out' });
+    },
+  });
+  const dimBtn = h('button', { class: 'metro', 'aria-pressed': String(!!settings.dimRun), 'aria-label': 'Luce bassa', onclick: () => {
+    const on = el.classList.toggle('dim'); dimBtn.setAttribute('aria-pressed', String(on));
+  } }, h('i'), h('span', null, 'luce'));
+  const heat = v => el.style.setProperty('--heat', String(Math.max(0, Math.min(1, v))));
   const name = h('div', { class: 'phase-name' });
   const text = h('p', { class: 'phase-text' });
   const extra = h('p', { class: 'small faint prose' });
@@ -53,10 +76,11 @@ function runGuided(App, proto, tech = null, extras = {}) {
   const controls = h('div', { class: 'controls' });
   const title = App.say(`Edging ${proto.name.toLowerCase()}`, proto.name) + (tech ? ` con ${tech.nome.toLowerCase()}` : '');
   const center = h('div', { class: 'run-center', 'aria-live': 'polite' }, name, ring.el, text, extra, tech ? h('button', { class: 'link small', style: 'min-height:32px;padding:0', onclick: () => techSheet(App, tech, { onUse: false }) }, `Passi: ${tech.nome.toLowerCase()}`) : null, cyclesEl, hint);
-  const el = h('div', { class: 'run', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Sessione guidata ${proto.name}` },
+  const el = h('div', { class: `run ${settings.dimRun ? 'dim' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': `Sessione guidata ${proto.name}` },
+    aura,
     h('div', { class: 'run-top' },
       h('span', { class: 'who' }, title),
-      clock,
+      clock, metroBtn, dimBtn,
       h('button', { class: 'btn ghost small', onclick: stop }, 'Interrompi')),
     center,
     controls);
@@ -68,6 +92,7 @@ function runGuided(App, proto, tech = null, extras = {}) {
       const total = proto.warmup * 60000, left = total - (now - st.phaseStart);
       clock.textContent = fmtClock(now - st.start);
       ring.set({ progress: 1 - left / total, label: fmtClock(Math.max(0, left)) });
+      heat(0.15 + 0.35 * (1 - left / total));
       if (left <= 0) go('crescita');
     } else clock.textContent = fmtClock(now - st.start);
   }, 250);
@@ -80,6 +105,8 @@ function runGuided(App, proto, tech = null, extras = {}) {
     buzz(v >= PEAK ? 30 : 8);
     controls.querySelectorAll('.lv-pad button').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.v) === v)));
     ring.set({ level: v, label: v });
+    metro.setLevel(v);
+    if (st.phase === 'crescita') heat((v - 1) / Math.max(1, PEAK - 1));
     if (st.phase === 'crescita' && v >= PEAK) {
       st.peaks.push(Date.now() - st.start);
       if (st.climbSec == null && st.climbStart) st.climbSec = Math.round((Date.now() - st.climbStart) / 1000);
@@ -133,6 +160,10 @@ function runGuided(App, proto, tech = null, extras = {}) {
     const prev = st.phase;
     st.phase = phase; st.phaseStart = Date.now();
     el.dataset.phase = phase;
+    metro.setPhase(phase, st.level); drawMetro();
+    // La pausa respira in fase con la scritta "inspira/espira" dell'anello (stesso orologio, ciclo di 10 s).
+    if (phase === 'pausa') el.style.setProperty('--breath-delay', `${-(performance.now() % 10000) / 1000}s`);
+    heat(phase === 'crescita' ? (st.level - 1) / Math.max(1, PEAK - 1) : phase === 'finale' ? 1 : phase === 'pausa' ? 0.4 : 0.2);
     clear(controls);
     text.textContent = phase === 'crescita' ? TEXT.crescita(PEAK) : phase === 'pausa' ? TEXT.pausa(RESUME) : TEXT[phase];
     const techStep = tech && (phase === 'crescita' || phase === 'pausa') ? tech.cue?.[phase] : null;
@@ -172,12 +203,16 @@ function runGuided(App, proto, tech = null, extras = {}) {
       name.textContent = App.say('Vieni', 'Finale');
       buzz([60, 40, 60, 40, 200]);
       ring.set({ mode: 'final', label: '', caption: '' });
-      controls.append(h('button', { class: 'btn primary block', onclick: () => { cue('fine'); finish(); } }, 'Fatto'));
+      controls.append(h('button', { class: 'btn primary block', onclick: () => {
+        cue('fine'); metro.toggle(false);
+        if (reduce) return finish();
+        el.append(h('div', { class: 'bloom' })); setTimeout(finish, 1100);
+      } }, 'Fatto'));
       cue('finale');
     }
   }
   function cleanup() {
-    clearInterval(tick); clearTimeout(pressTimer); ring.destroy(); wake?.release?.();
+    clearInterval(tick); clearTimeout(pressTimer); ring.destroy(); metro.destroy(); wake?.release?.();
     document.removeEventListener('keydown', onKey);
     closed = true;
     // Lascia finire la clip di chiusura prima di liberare l'audio.
@@ -186,14 +221,14 @@ function runGuided(App, proto, tech = null, extras = {}) {
   }
   function finish() {
     const mins = Math.max(1, Math.round((Date.now() - st.start) / 60000));
+    if (closed) return;
     cleanup();
-    openSessionForm(App, null, {
+    afterglow(App, {
       protocolId: proto.id, techniqueId: tech?.id, durationMin: mins, edgeCycles: st.cycles, date: new Date(st.start).toISOString(),
       stimuli: proto.id === 'respiro' ? ['Respirazione'] : [],
       peakLevel: PEAK, climbSec: st.climbSec, accident: st.accident,
       ...(extras.toyIds?.length ? { toyIds: extras.toyIds } : {}), ...(extras.libraryIds?.length ? { libraryIds: extras.libraryIds } : {}),
     });
-    toast(st.accident ? 'Capita: segnalo che sei venuto prima. Se succede spesso ti fermo un livello prima.' : 'Dai un voto all\'orgasmo: è così che l\'algoritmo impara.');
   }
   async function stop() {
     if (await confirmSheet('Interrompere la sessione?', 'Puoi salvarla lo stesso: anche una sessione interrotta dice qualcosa all\'algoritmo.', 'Interrompi e salva')) finish();
