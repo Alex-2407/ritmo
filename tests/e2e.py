@@ -43,7 +43,8 @@ async def gh(route):
         mid=path[len('media/'):-len('.json')]; cur=media.get(mid)
         if req.method=='GET':
             if not cur: return await route.fulfill(status=404, body='{"message":"Not Found"}', content_type='application/json')
-            assert req.headers.get('accept')=='application/vnd.github.raw'
+            if req.headers.get('accept')!='application/vnd.github.raw':
+                return await route.fulfill(status=200, content_type='application/json', body=json.dumps({'sha':cur['sha'],'content':'','encoding':'none'}))
             return await route.fulfill(status=200, content_type='application/vnd.github.raw', body=cur['text'])
         b=json.loads(req.post_data)
         if cur and b.get('sha')!=cur['sha']: return await route.fulfill(status=409 if b.get('sha') else 422, body='{}', content_type='application/json')
@@ -655,6 +656,12 @@ async def main():
         nA_files = await p.evaluate("(async()=>{ const l=await (await import('./js/vault.js')).getLocal(); return (l.voice||[]).length+(l.illus||[]).length })()")
         check('file: A li carica tutti su GitHub', nA_files > 0 and len(media) == nA_files, f'{len(media)} su {nA_files}')
         check('file: su GitHub restano cifrati', media and not any('VOCEMARKER' in m['text'] or 'IHDR' in m['text'] for m in media.values()) and all(json.loads(m['text'])['app']=='ritmo-media' for m in media.values()))
+        # due sync insieme, con i file già su GitHub ma "da ricaricare": nessun errore, una sola sync alla volta
+        await p.evaluate("(async()=>{ const V=await import('./js/vault.js'); await V.setLocal({...(await V.getLocal()), mediaUp:{}}); })()")
+        await p.evaluate("document.getElementById('toasts').innerHTML=''")
+        await p.evaluate("(async()=>{ const A=(await import('./js/app.js')).App; await Promise.all([A.syncNow(), A.syncNow({quiet:true})]); })()"); await p.wait_for_timeout(500)
+        t = await p.inner_text('#toasts')
+        check('file: due sync insieme senza errori', 'non riuscita' not in t and 'file no' not in t and len(media) == nA_files, t)
         await q.wait_for_timeout(2500)
         gotB = await q.evaluate("""(async()=>{ const V=await import('./js/vault.js'); const l=await V.getLocal(); const v=(l.voice||[])[0], x=(l.illus||[])[0]; if(!v||!x) return 'mancano: voce '+(l.voice||[]).length+', illustrazioni '+(l.illus||[]).length;
             const a=new TextDecoder().decode(new Uint8Array(await V.readAudio(v.id))); const b=new Uint8Array(await V.readImage(x.id)); return a.includes('VOCEMARKER') && b[1]===0x50 && x.tech==='squeeze' ? 'ok' : 'contenuto diverso'; })()""")

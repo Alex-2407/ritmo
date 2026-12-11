@@ -54,7 +54,21 @@ async function push(cfg, env, sha) {
 
 // askPass: funzione async che chiede la passphrase quando il file remoto usa una chiave diversa.
 // Restituisce gli errori dei file (voce e illustrazioni): i dati sono comunque sincronizzati.
-export async function syncNow(askPass) {
+// Una sola sync alla volta: se ne chiedono un'altra mentre gira (il caricamento dei file può durare minuti),
+// la rifaccio subito dopo invece di farne due in parallelo che si pestano i piedi su GitHub.
+let running = null, again = false;
+export function syncNow(askPass) {
+  if (running) { again = true; return running; }
+  running = (async () => {
+    try {
+      let errs;
+      do { again = false; errs = await syncOnce(askPass); } while (again);
+      return errs;
+    } finally { running = null; }
+  })();
+  return running;
+}
+async function syncOnce(askPass) {
   const local = await vault.getLocal();
   const cfg = local.sync;
   if (!cfg?.token) throw new Error('Sincronizzazione non configurata.');
@@ -117,9 +131,21 @@ async function listRemote(cfg) {
   return out;
 }
 async function putFile(cfg, file, text, sha) {
-  const body = { message: 'media', content: utf8ToB64(text), ...(sha ? { sha } : {}) };
-  const r = await fetch(url(cfg, file), { method: 'PUT', headers: headers(cfg, { 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
+  const content = utf8ToB64(text);
+  for (let attempt = 0; ; attempt++) {
+    const body = { message: 'media', content, ...(sha ? { sha } : {}) };
+    const r = await fetch(url(cfg, file), { method: 'PUT', headers: headers(cfg, { 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
+    if (r.ok) return;
+    // Il file è cambiato su GitHub nel frattempo (un altro dispositivo): prendo la versione attuale e riprovo una volta.
+    if ((r.status === 409 || r.status === 422) && attempt === 0) { sha = await currentSha(cfg, file); continue; }
+    throw new Error(await explain(r));
+  }
+}
+async function currentSha(cfg, file) {
+  const r = await fetch(url(cfg, file), { headers: headers(cfg), cache: 'no-store' });
+  if (r.status === 404) return undefined;
   if (!r.ok) throw new Error(await explain(r));
+  return (await r.json()).sha;
 }
 async function getRaw(cfg, file) {
   const r = await fetch(url(cfg, file), { headers: headers(cfg, { Accept: 'application/vnd.github.raw' }), cache: 'no-store' });
