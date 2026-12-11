@@ -654,3 +654,20 @@ table.data td.num, table.data th.num { text-align: right; }
 .run.kegel[data-k="rest"] .a1, .run.kegel:not([data-k]) .a1 { background: radial-gradient(circle, rgb(107 31 58 / .6), transparent 62%); transform: scale(.95); opacity: .6; }
 .run.kegel .a2 { background: radial-gradient(circle, rgb(240 178 122 / .18), transparent 65%); }
 .run.kegel .a3 { background: radial-gradient(circle, rgb(107 31 58 / .5), transparent 65%); }
+
+/* ---------- Diario: selezione per eliminare ---------- */
+.select-bar {
+  position: sticky; top: calc(var(--safe-t) + 6px); z-index: 4;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 12px; border-radius: 18px; border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--s2) 92%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+}
+.select-bar > span { color: var(--muted); font-size: .92rem; }
+.item.pickable { padding-left: 44px; position: relative; }
+.item.pickable::before {
+  content: ''; position: absolute; left: 10px; top: 50%; width: 22px; height: 22px; margin-top: -11px;
+  border-radius: 50%; border: 2px solid var(--faint);
+}
+.item.pickable[aria-pressed="true"] { background: color-mix(in srgb, var(--rose) 10%, transparent); }
+.item.pickable[aria-pressed="true"]::before { border-color: var(--rose); background: var(--rose) radial-gradient(circle, var(--bg) 0 3px, transparent 4px); }
+.item.pickable:hover { padding-left: 44px; }

@@ -130,23 +130,60 @@ export function openSessionForm(App, existing, prefill = {}) {
   const close = sheet(existing ? 'Modifica sessione' : 'Nuova sessione', body);
 }
 
-export function sessionItem(App, x) {
+export function sessionItem(App, x, onPick = null, picked = false) {
   const k = kcal(x, App.V.settings().weightKg);
   const proto = x.protocolId ? protocolById(x.protocolId)?.name : null;
   const bits = [x.quick ? 'voce rapida, da completare' : null, fmtTime(x.date), `${x.durationMin} min`, x.kind === 'partner' ? (x.partner || 'con partner') : null, proto ? `edging ${proto}` : null, x.techniqueId ? techById(x.techniqueId)?.nome.toLowerCase() : null,
     ...(x.toyIds || []).map(id => App.V.getRec('toys', id)?.nome).filter(Boolean), x.edgeCycles ? `${x.edgeCycles} stop` : null, k ? `${k} kcal` : null].filter(Boolean);
-  return h('button', { class: 'item', onclick: () => openSessionForm(App, x) },
+  return h('button', { class: `item ${onPick ? 'pickable' : ''}`, ...(onPick ? { 'aria-pressed': String(picked) } : {}), onclick: () => onPick ? onPick(x) : openSessionForm(App, x) },
     h('div', null, h('div', null, x.orgasm === false ? 'Senza orgasmo' : `Orgasmo da ${x.intensity}`), h('div', { class: 'meta' }, bits.join(', '))),
     h('div', { class: `big ${x.satisfaction >= 8 ? 'hi' : ''}`, 'aria-label': `piacere complessivo ${x.satisfaction}` }, x.satisfaction ?? '–'));
 }
 
 export function renderLog(main, App) {
   const ctx = App.ctx();
-  let filter = 'tutto';
+  let filter = 'tutto', selecting = false;
+  const picked = new Set();
   const listBox = h('div', { class: 'list' });
+  const head = h('div');
+  const visible = () => ctx.sessions.filter(x => filter === 'tutto' || x.kind === filter);
+  const pick = x => { picked.has(x.id) ? picked.delete(x.id) : picked.add(x.id); draw(); };
+  // Eliminazione di più sessioni: chiede conferma, poi per qualche secondo si può ancora annullare.
+  const removePicked = async () => {
+    const recs = [...picked].map(id => App.V.getRec('sessions', id)).filter(Boolean);
+    if (!recs.length) return;
+    const n = recs.length;
+    if (!(await confirmSheet(n === 1 ? 'Eliminare 1 sessione?' : `Eliminare ${n} sessioni?`, 'Spariscono anche dagli altri dispositivi alla prossima sincronizzazione.', 'Elimina', { danger: true }))) return;
+    for (const r of recs) await App.V.remove('sessions', r.id);
+    picked.clear(); selecting = false; App.refresh();
+    toast(n === 1 ? 'Sessione eliminata' : `${n} sessioni eliminate`, '', { label: 'Annulla', fn: async () => {
+      for (const r of recs) await App.V.put('sessions', r);
+      App.refresh(); toast(n === 1 ? 'Ripristinata' : `${n} sessioni ripristinate`);
+    } });
+  };
+  const drawHead = () => {
+    clear(head);
+    if (!selecting) {
+      head.append(h('div', { class: 'row between' },
+        seg([['tutto', 'Tutto'], ['solo', 'Da solo'], ['partner', 'Partner']], filter, v => { filter = v; draw(); }),
+        h('div', { class: 'row', style: 'gap:8px' },
+          ctx.sessions.length ? h('button', { class: 'btn ghost small', 'data-select': '', onclick: () => { selecting = true; draw(); } }, 'Seleziona') : null,
+          h('button', { class: 'btn primary small', onclick: () => openSessionForm(App) }, 'Registra'))),
+        h('p', { class: 'small faint' }, 'Il numero a destra è quanto ti è piaciuta nel complesso. Per eliminare: Seleziona, oppure apri una sessione.'));
+      return;
+    }
+    const all = visible();
+    head.append(h('div', { class: 'select-bar', role: 'toolbar', 'aria-label': 'Selezione' },
+      h('span', { 'aria-live': 'polite' }, picked.size ? `${picked.size} selezionate` : 'Tocca le sessioni da eliminare'),
+      h('div', { class: 'row', style: 'gap:8px' },
+        h('button', { class: 'btn ghost small', onclick: () => { const every = all.every(x => picked.has(x.id)); all.forEach(x => every ? picked.delete(x.id) : picked.add(x.id)); draw(); } }, all.every(x => picked.has(x.id)) ? 'Nessuna' : 'Tutte'),
+        h('button', { class: 'btn danger small', 'data-delete': '', disabled: !picked.size, onclick: removePicked }, 'Elimina'),
+        h('button', { class: 'btn ghost small', onclick: () => { selecting = false; picked.clear(); draw(); } }, 'Fine'))));
+  };
   const draw = () => {
+    drawHead();
     clear(listBox);
-    const xs = ctx.sessions.filter(x => filter === 'tutto' || x.kind === filter);
+    const xs = visible();
     if (!xs.length) {
       listBox.append(h('div', { class: 'empty' }, h('p', null, 'Ancora nessuna sessione. Registra l\'ultima adesso, oppure fai un edging guidato dalla Guida.'),
         h('button', { class: 'btn primary', onclick: () => openSessionForm(App) }, 'Registra una sessione')));
@@ -156,15 +193,10 @@ export function renderLog(main, App) {
     for (const x of xs) {
       const k = dayKey(x.date);
       if (k !== last) { listBox.append(h('div', { class: 'day-head' }, fmtDay(x.date))); last = k; }
-      listBox.append(sessionItem(App, x));
+      listBox.append(selecting ? sessionItem(App, x, pick, picked.has(x.id)) : sessionItem(App, x));
     }
   };
-  main.append(h('div', { class: 'stack' },
-    h('div', { class: 'row between' },
-      seg([['tutto', 'Tutto'], ['solo', 'Da solo'], ['partner', 'Partner']], filter, v => { filter = v; draw(); }),
-      h('button', { class: 'btn primary small', onclick: () => openSessionForm(App) }, 'Registra')),
-    h('p', { class: 'small faint' }, 'Il numero a destra è quanto ti è piaciuta nel complesso.'),
-    listBox));
+  main.append(h('div', { class: 'stack' }, head, listBox));
   draw();
 }
 

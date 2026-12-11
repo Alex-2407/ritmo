@@ -10,7 +10,7 @@ import { renderGuide } from './v-guide.js';
 import { renderStats } from './v-stats.js';
 import { renderMore } from './v-more.js';
 import { openIntro } from './v-recap.js';
-import { setHaptics } from './haptics.js';
+import { setHaptics, attachTapHaptics } from './haptics.js';
 
 const root = document.getElementById('app');
 const TABS = [
@@ -260,6 +260,7 @@ setInterval(() => {
   if (V.isUnlocked() && !App.busy && Date.now() - lastActive > Math.max(lockMs(), 5 * 60000)) doLock();
 }, 20000);
 window.addEventListener('online', () => { if (V.isUnlocked()) App.syncNow({ quiet: true }); });
+attachTapHaptics(); // iPhone: tic a ogni tocco (vedi haptics.js)
 
 // ---------- Avvio ----------
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js');

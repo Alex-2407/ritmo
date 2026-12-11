@@ -65,8 +65,17 @@ async def gh(route):
             return await route.fulfill(status=200, content_type='application/json', body=json.dumps({'content':{'sha':str(remote['sha'])}}))
     await route.fulfill(status=500, body='unexpected')
 
-async def device(br, name):
+IOS_HAPTICS = """
+// Come Safari su iPhone: niente navigator.vibrate. Conto i clic sull'interruttore nascosto e se avvengono dentro un gesto.
+Object.defineProperty(Navigator.prototype, 'vibrate', { value: undefined, configurable: true });
+window.__ticks = 0; window.__ticksOutside = 0; let inGesture = false;
+addEventListener('click', () => { inGesture = true; setTimeout(() => { inGesture = false; }, 0); }, true);
+const orig = HTMLElement.prototype.click;
+HTMLElement.prototype.click = function () { if (this.tagName === 'LABEL' && this.parentNode === document.head) { if (inGesture) window.__ticks++; else window.__ticksOutside++; } return orig.call(this); };
+"""
+async def device(br, name, ios=False):
     ctx=await br.new_context(viewport={'width':390,'height':844}, device_scale_factor=2, locale='it-IT')
+    if ios: await ctx.add_init_script(IOS_HAPTICS)
     await ctx.route('https://api.github.com/**', gh)
     p=await ctx.new_page()
     # Il 404 dell'API GitHub finta al primo sync è previsto; i 4xx/5xx dei file dell'app no.
@@ -537,6 +546,16 @@ async def main():
         await p.click('.quick button.quick-log'); await p.wait_for_timeout(500)
         await p.click('#toasts .toast-action:has-text("Annulla")'); await p.wait_for_timeout(500)
         check('registra al volo: Annulla la toglie', await vault(p, "V.list('sessions').length") == n1 and 'Annullata' in await p.inner_text('#toasts'))
+        # diario: seleziona ed elimina più sessioni, poi Annulla le rimette
+        await p.evaluate("location.hash='#/diario'"); await p.wait_for_timeout(500)
+        n2 = await vault(p, "V.list('sessions').length")
+        await p.click('main [data-select]'); await p.wait_for_timeout(200)
+        items = p.locator('main .item.pickable')
+        await items.nth(0).click(); await items.nth(1).click(); await p.wait_for_timeout(150)
+        await p.click('main [data-delete]'); await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Elimina")'); await p.wait_for_timeout(600)
+        gone = await vault(p, "V.list('sessions').length")
+        await p.click('#toasts .toast-action:has-text("Annulla")'); await p.wait_for_timeout(600)
+        check('diario: elimina più sessioni e Annulla le rimette', gone == n2 - 2 and await vault(p, "V.list('sessions').length") == n2, f'{n2} -> {gone} -> ripristino')
         # gruppi di pulsanti fuori da <label> (su iOS la label girava il tocco al primo pulsante) e vibrazione
         await p.evaluate("window.__vib=[]; navigator.vibrate = p => { window.__vib.push(p); return true; }")
         await p.evaluate("location.hash='#/altro/sicurezza'"); await p.wait_for_timeout(600)
@@ -667,7 +686,7 @@ async def main():
         check('sync: file remoto creato', remote['content'] is not None)
         check('sync: file remoto senza testo in chiaro', remote['content'] is not None and not any(w in remote['content'] for w in ['Pannello','Lubrificante','intensity']))
         # device B restore
-        c2,q=await device(br,'B')
+        c2,q=await device(br,'B', ios=True)
         await q.click('text=Ho già un archivio su GitHub'); await q.wait_for_timeout(200)
         await q.fill('input[placeholder="github_pat_…"]','github_pat_TEST')
         await q.fill('input[autocomplete="current-password"]',PASS)
@@ -688,6 +707,13 @@ async def main():
         gotB = await q.evaluate("""(async()=>{ const V=await import('./js/vault.js'); const l=await V.getLocal(); const v=(l.voice||[])[0], x=(l.illus||[])[0]; if(!v||!x) return 'mancano: voce '+(l.voice||[]).length+', illustrazioni '+(l.illus||[]).length;
             const a=new TextDecoder().decode(new Uint8Array(await V.readAudio(v.id))); const b=new Uint8Array(await V.readImage(x.id)); return a.includes('VOCEMARKER') && b[1]===0x50 && x.tech==='squeeze' ? 'ok' : 'contenuto diverso'; })()""")
         check('file: B ritrova voce e illustrazioni', gotB == 'ok', gotB)
+        # iPhone (B senza navigator.vibrate): un tic nello stesso tocco, su pulsanti e scelte
+        await q.evaluate("window.__ticks=0; window.__ticksOutside=0")
+        await q.evaluate("location.hash='#/diario'"); await q.wait_for_timeout(500)
+        await q.click('main .seg button:text-is("Da solo")'); await q.wait_for_timeout(200)
+        await q.click('.tabbar button.tab >> nth=0'); await q.wait_for_timeout(300)
+        t_in, t_out = await q.evaluate("[window.__ticks, window.__ticksOutside]")
+        check('vibrazione iPhone: tic dentro il gesto, uno per tocco', t_in == 2 and t_out == 0, f'{t_in} dentro, {t_out} fuori')
         await q.evaluate("(async()=>{const V=await import('./js/vault.js'); await V.put('ideas',{id:'fromB',title:'Idea da B',cat:'Tecnica',status:'da provare'});})()")
         await q.evaluate("(async()=>{ await (await import('./js/app.js')).App.syncNow() })()"); await q.wait_for_timeout(2500)
         await p.evaluate("(async()=>{ await (await import('./js/app.js')).App.syncNow() })()"); await p.wait_for_timeout(2500)
