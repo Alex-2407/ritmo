@@ -44,15 +44,21 @@ export const App = {
   async syncNow({ quiet } = {}) {
     if (!(await Sync.configured())) { if (!quiet) toast('Configura prima la sincronizzazione in Altro → Impostazioni.'); return; }
     if (!navigator.onLine) { if (!quiet) toast('Sei offline: sincronizzo appena torna la rete.'); return; }
+    lastSyncAt = Date.now();
     const btn = document.querySelector('[data-sync]');
     btn?.classList.add('spin');
+    // Un errore che si ripete nelle sync automatiche lo mostro una volta sola, non ogni due minuti.
+    const warn = msg => { if (!quiet || msg !== lastSyncError) toast(msg, 'error'); lastSyncError = msg; };
+    const before = fingerprint();
     try {
       const fileErrors = await Sync.syncNow(App.askPass);
-      if (fileErrors.length) toast(`Dati sincronizzati, ma ${fileErrors.length} file no: ${fileErrors.slice(0, 2).join('; ')}`, 'error');
-      else if (!quiet) toast('Sincronizzato');
-      App.refresh();
+      if (fileErrors.length) warn(`Dati sincronizzati, ma ${fileErrors.length} file no: ${fileErrors.slice(0, 2).join('; ')}`);
+      else { lastSyncError = ''; if (!quiet) toast('Sincronizzato'); }
+      // Ridisegno solo se è arrivato qualcosa, e non mentre stai scrivendo in un campo: non perdi quello che digiti.
+      const typing = document.activeElement?.closest?.('main input, main textarea, main select');
+      if (!quiet || (fingerprint() !== before && !typing)) App.refresh();
     }
-    catch (e) { toast(`Sincronizzazione non riuscita. ${e.message}`, 'error'); }
+    catch (e) { warn(`Sincronizzazione non riuscita. ${e.message}`); }
     finally { document.querySelector('[data-sync]')?.classList.remove('spin'); }
   },
 };
@@ -201,7 +207,15 @@ function renderShell() {
 window.addEventListener('hashchange', () => { if (V.isUnlocked()) transition(renderShell); });
 
 // ---------- Trofei e sync automatica dopo ogni modifica ----------
-let syncTimer = null, evaluating = false;
+let syncTimer = null, evaluating = false, lastSyncAt = 0, lastSyncError = '';
+// Impronta dei dati: cambia se una sync porta record nuovi o modificati.
+const fingerprint = () => V.isUnlocked() ? V.COLLS.map(c => V.listAll(c).reduce((n, r) => n + (r.updatedAt || 0) % 1e9 + 1, 0)).join() : '';
+// Le modifiche fatte su un altro dispositivo arrivano da sole: quando l'app torna in primo piano e ogni due minuti
+// mentre è aperta. Mai durante una sessione guidata o un Kegel, per non disturbare.
+function pullIfStale(ms) {
+  if (V.isUnlocked() && !App.busy && !document.hidden && navigator.onLine && Date.now() - lastSyncAt > ms) App.syncNow({ quiet: true });
+}
+setInterval(() => pullIfStale(2 * 60000), 30000);
 async function onDataChange(what) {
   if (['saved', 'lock', 'unlock', 'trophies'].includes(what) || evaluating) return;
   evaluating = true;
@@ -235,6 +249,7 @@ document.addEventListener('visibilitychange', () => {
   else {
     document.body.classList.remove('veiled');
     if (V.isUnlocked() && !App.busy && Date.now() - hiddenAt > lockMs()) doLock();
+    else pullIfStale(30000);
   }
 });
 ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { lastActive = Date.now(); }, { passive: true }));

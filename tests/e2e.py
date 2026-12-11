@@ -670,6 +670,12 @@ async def main():
         await q.evaluate("(async()=>{ await (await import('./js/app.js')).App.syncNow() })()"); await q.wait_for_timeout(2500)
         await p.evaluate("(async()=>{ await (await import('./js/app.js')).App.syncNow() })()"); await p.wait_for_timeout(2500)
         check('sync: A riceve la modifica di B', await p.evaluate("(async()=> !!(await import('./js/vault.js')).getRec('ideas','fromB'))()"))
+        # A resta aperto: la modifica di B arriva da sola quando A torna in primo piano, senza toccare Sincronizza
+        await q.evaluate("(async()=>{const V=await import('./js/vault.js'); await V.put('ideas',{id:'fromB2',title:'Seconda idea da B',cat:'Tecnica',status:'da provare'}); await (await import('./js/app.js')).App.syncNow();})()")
+        await p.wait_for_timeout(31000)
+        await p.evaluate("(()=>{ const set=v=>Object.defineProperty(document,'hidden',{configurable:true,get:()=>v}); set(true); document.dispatchEvent(new Event('visibilitychange')); set(false); document.dispatchEvent(new Event('visibilitychange')); })()")
+        await p.wait_for_timeout(3000)
+        check('sync: in primo piano A prende da solo le novità di B', await p.evaluate("(async()=> !!(await import('./js/vault.js')).getRec('ideas','fromB2'))()") and await p.evaluate("!!document.querySelector('.tabbar')"))
         check('sync: protocollo personalizzato arriva su B', await q.evaluate("(async()=> (await import('./js/vault.js')).list('protocols').some(x=>x.name==='Prova mia'))()"))
         check('sync: voce personale non va su GitHub', 'audio' not in json.loads(remote['content']) and len(remote['content']) < 400000)
         # change passphrase on A, then B must ask
