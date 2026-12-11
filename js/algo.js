@@ -5,12 +5,12 @@ import { TECHNIQUES } from './techniques.js';
 
 // ---------- Protocolli della sessione guidata ----------
 export const PROTOCOLS = [
-  { id: 'breve', name: 'Breve', warmup: 3, cycles: 1, about: 'Riscaldamento corto e un solo stop prima di venire. Per quando hai dieci minuti.' },
-  { id: 'classico', name: 'Classico', warmup: 5, cycles: 2, about: 'Due stop prima di venire: il punto di partenza per imparare l\'edging.' },
-  { id: 'lungo', name: 'Lungo', warmup: 8, cycles: 3, about: 'Tre stop: la tensione accumulata rende l\'orgasmo più lungo e più forte.' },
-  { id: 'maratona', name: 'Maratona', warmup: 10, cycles: 5, about: 'Cinque stop. Serve controllo vero sull\'eiaculazione; se ce l\'hai, ripaga.' },
-  { id: 'lento', name: 'Lento', warmup: 12, cycles: 2, about: 'Presa leggera e metà velocità dall\'inizio alla fine. Il glande diventa sensibilissimo.' },
-  { id: 'respiro', name: 'Respiro', warmup: 6, cycles: 3, about: 'Ritmo legato al respiro e pavimento pelvico rilassato in ogni stop. Allena il controllo senza stringere.' },
+  { id: 'breve', name: 'Breve', warmup: 3, cycles: 1, about: 'Riscaldamento corto e un solo stop prima di venire. Una sveltina fatta bene, per quando hai dieci minuti.' },
+  { id: 'classico', name: 'Classico', warmup: 5, cycles: 2, about: 'Due volte al limite e giù, poi vieni: il punto di partenza per imparare a tenerlo in pugno.' },
+  { id: 'lungo', name: 'Lungo', warmup: 8, cycles: 3, about: 'Tre stop: la voglia che accumuli ogni volta che ti fermi esplode tutta nel finale. Orgasmo più lungo e più forte.' },
+  { id: 'maratona', name: 'Maratona', warmup: 10, cycles: 5, about: 'Cinque volte sul punto di sborrare e cinque volte ti fermi. Serve controllo vero; se ce l\'hai, il finale ti svuota.' },
+  { id: 'lento', name: 'Lento', warmup: 12, cycles: 2, about: 'Presa leggera e metà velocità dall\'inizio alla fine. La cappella diventa sensibilissima e ogni colpo si sente tutto.' },
+  { id: 'respiro', name: 'Respiro', warmup: 6, cycles: 3, about: 'La mano segue il respiro e in ogni stop lasci andare il pavimento pelvico. Controllo senza stringere, orgasmo profondo.' },
 ];
 // Protocolli personalizzati (collezione `protocols`): buildContext li registra, l'algoritmo li tratta come gli altri.
 let CUSTOM = [];
@@ -363,11 +363,11 @@ export const TROPHIES = [
   { id: 'cinquanta', name: 'Archivio serio', desc: 'Cinquanta sessioni nel diario', p: c => cnt(50)(c.sessions.length) },
   { id: 'guidato', name: 'Primo edging', desc: 'Completa una sessione di edging guidata', p: c => cnt(1)(c.guided.length) },
   { id: 'esploratore', name: 'Esploratore', desc: 'Prova tutti e sei i protocolli di edging', p: c => cnt(PROTOCOLS.length)(new Set(c.guided.map(s => s.protocolId).filter(id => PROTOCOLS.some(p => p.id === id))).size) },
-  { id: 'controllo3', name: 'Mani salde', desc: 'Fermati tre volte prima di venire nella stessa sessione', p: c => cnt(3)(Math.max(0, ...c.sessions.map(s => s.edgeCycles || 0))) },
-  { id: 'controllo5', name: 'Pieno controllo', desc: 'Fermati cinque volte prima di venire nella stessa sessione', p: c => cnt(5)(Math.max(0, ...c.sessions.map(s => s.edgeCycles || 0))) },
-  { id: 'maratona', name: 'Senza fretta', desc: 'Una sessione di almeno 45 minuti prima di venire', p: c => cnt(45)(Math.max(0, ...c.sessions.map(s => s.durationMin || 0))) },
-  { id: 'dieci-pieno', name: 'Dieci pieno', desc: 'Un orgasmo da 10 su 10', p: c => cnt(10)(Math.max(0, ...c.sessions.map(s => s.intensity || 0))) === 1 ? 1 : 0 },
-  { id: 'pausa', name: 'La pausa paga', desc: 'Orgasmo da 8 in su dopo almeno 3 giorni senza venire', p: c => withGaps(c.sessions).some(s => s.gap >= 3 && s.intensity >= 8) ? 1 : 0 },
+  { id: 'controllo3', name: 'Mani salde', desc: 'Fermati tre volte sul punto di venire nella stessa sessione', p: c => cnt(3)(Math.max(0, ...c.sessions.map(s => s.edgeCycles || 0))) },
+  { id: 'controllo5', name: 'Pieno controllo', desc: 'Fermati cinque volte sul punto di venire nella stessa sessione', p: c => cnt(5)(Math.max(0, ...c.sessions.map(s => s.edgeCycles || 0))) },
+  { id: 'maratona', name: 'Senza fretta', desc: 'Almeno 45 minuti di piacere prima di venire', p: c => cnt(45)(Math.max(0, ...c.sessions.map(s => s.durationMin || 0))) },
+  { id: 'dieci-pieno', name: 'Dieci pieno', desc: 'Un orgasmo da 10 su 10, di quelli che ti svuotano', p: c => cnt(10)(Math.max(0, ...c.sessions.map(s => s.intensity || 0))) === 1 ? 1 : 0 },
+  { id: 'pausa', name: 'La pausa paga', desc: 'Vieni da 8 in su dopo almeno 3 giorni a secco', p: c => withGaps(c.sessions).some(s => s.gap >= 3 && s.intensity >= 8) ? 1 : 0 },
   { id: 'checkin7', name: 'Una settimana di ascolto', desc: 'Check-in 7 giorni di fila', p: c => cnt(7)(c.checkinLongest) },
   { id: 'checkin30', name: 'Ti conosci', desc: 'Trenta check-in in totale', p: c => cnt(30)(c.checkins.length) },
   { id: 'kegel7', name: 'Base solida', desc: 'Kegel 7 giorni di fila', p: c => cnt(7)(c.kegelLongest) },

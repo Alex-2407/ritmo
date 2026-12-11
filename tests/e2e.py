@@ -7,6 +7,8 @@ PASS='lampone viola treno settembre 42'
 SHOTS='tests/shots/'
 os.makedirs(SHOTS, exist_ok=True)
 remote={'content':None,'sha':0}
+media={}  # file della sync di voce e illustrazioni: id -> {'sha','text'}
+media_sha=[1000]
 errors=[]
 fails=[]
 
@@ -33,6 +35,23 @@ async def gh(route):
     req=route.request; url=req.url
     if url.endswith('/repos/Alex-2407/ritmo-dati'):
         return await route.fulfill(status=200, content_type='application/json', body=json.dumps({'private':True}))
+    if '/contents/media' in url:
+        path=url.split('/contents/')[1].split('?')[0]
+        if path=='media':
+            if not media: return await route.fulfill(status=404, body='{"message":"Not Found"}', content_type='application/json')
+            return await route.fulfill(status=200, content_type='application/json', body=json.dumps([{'type':'file','name':k+'.json','sha':v['sha']} for k,v in media.items()]))
+        mid=path[len('media/'):-len('.json')]; cur=media.get(mid)
+        if req.method=='GET':
+            if not cur: return await route.fulfill(status=404, body='{"message":"Not Found"}', content_type='application/json')
+            assert req.headers.get('accept')=='application/vnd.github.raw'
+            return await route.fulfill(status=200, content_type='application/vnd.github.raw', body=cur['text'])
+        b=json.loads(req.post_data)
+        if cur and b.get('sha')!=cur['sha']: return await route.fulfill(status=409 if b.get('sha') else 422, body='{}', content_type='application/json')
+        if req.method=='DELETE':
+            media.pop(mid, None); return await route.fulfill(status=200, content_type='application/json', body='{}')
+        media_sha[0]+=1
+        media[mid]={'sha':str(media_sha[0]),'text':base64.b64decode(b['content']).decode()}
+        return await route.fulfill(status=200, content_type='application/json', body=json.dumps({'content':{'sha':media[mid]['sha']}}))
     if '/contents/' in url:
         if req.method=='GET':
             if remote['content'] is None: return await route.fulfill(status=404, body='{"message":"Not Found"}', content_type='application/json')
@@ -207,6 +226,24 @@ def tiny_wav(marker=b'VOCEMARKER'):
 async def to_climb(p):
     await p.click('.run >> text=Inizia il riscaldamento'); await p.click('.run >> text=Sono già duro, salta il resto'); await p.wait_for_timeout(200)
 
+def tiny_png():
+    import zlib, struct
+    def chunk(t, d): return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+    raw = b''.join(b'\x00' + b'\xe4\x78\x8c' * 8 for _ in range(8))
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 8, 8, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
+
+async def open_kegel(p):
+    # Il tocco durante una transizione di pagina si perde (come sul telefono): se non si apre, riprovo.
+    try: await p.wait_for_selector('.quick button:has-text("Kegel")', timeout=5000)
+    except Exception:
+        print('DUMP', await p.evaluate("({hash: location.hash, overlays: [...document.querySelectorAll('.run,.over,.sheet-wrap,.lock')].map(e=>e.className), main: document.querySelector('main')?.innerText.slice(0,120)})"))
+        await p.screenshot(path=SHOTS+'zz-dump.png')
+    for _ in range(4):
+        await p.click('.quick button:has-text("Kegel")')
+        try: await p.wait_for_selector('.run.kegel', timeout=1500); return
+        except Exception: pass
+    raise AssertionError('Kegel non si apre')
+
 async def glow_discard(p):
     await p.wait_for_selector('.glow'); await p.click('.glow button:has-text("Non salvare")')
     await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Non salvare")'); await p.wait_for_timeout(300)
@@ -224,6 +261,10 @@ async def main():
 
         await p.fill('input[aria-label="Nuova passphrase"]',PASS); await p.fill('input[aria-label="Ripeti la passphrase"]',PASS)
         await p.click('text=Crea archivio cifrato'); await p.wait_for_selector('.quick', timeout=15000)
+        await p.wait_for_selector('.story .slide'); await p.wait_for_timeout(900)
+        await p.screenshot(path=SHOTS+'01b-introduzione.png')
+        check('introduzione al primo avvio', 'Benvenuto' in await p.inner_text('.story'))
+        await p.keyboard.press('Escape'); await p.wait_for_timeout(200)
         await p.screenshot(path=SHOTS+'02-today-empty.png')
         # manual entry
         await p.click('.quick button:has-text("Registra")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet'); await p.wait_for_timeout(450)
@@ -273,7 +314,7 @@ async def main():
         check('diario a gesti: trascinamento e salvataggio', drag in ('9','10') and g.get('intensity') == int(drag) and bool(g.get('protocolId')) and g.get('edgeCycles') == cycles, f"{drag} {g.get('intensity')} {g.get('edgeCycles')}")
         print('guided saved:', await p.evaluate("(async()=> (await import('./js/vault.js')).list('sessions').filter(s=>s.edgeCycles&&s.protocolId).slice(-1).length)()"))
         # kegel
-        await p.click('.quick button:has-text("Kegel")'); await p.wait_for_timeout(1300)
+        await open_kegel(p); await p.wait_for_timeout(1300)
         await p.screenshot(path=SHOTS+'19-kegel.png'); await p.click('.run >> text=Esci')
         # ---- fase 2: tecniche e coppie protocollo × tecnica ----
         for name, ok, info in await p.evaluate(UNIT_ALGO): check(name, ok, info)
@@ -290,7 +331,7 @@ async def main():
         await p.click('.run .link:has-text("Vai al finale")'); await p.click('.run >> text=Fatto'); await p.wait_for_selector('.glow')
         await p.click('.glow button:has-text("Più dettagli")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet select')
         check('form precompilato con la tecnica', await p.eval_on_selector('.sheet-wrap:not(.out) .sheet select', 'e=>e.value') == 'squeeze')
-        await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva sessione")'); await p.wait_for_timeout(500)
+        await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva modifiche")'); await p.wait_for_timeout(500)
         last = await vault(p, "V.list('sessions').sort((a,b)=>b.updatedAt-a.updatedAt)[0]")
         check('sessione salvata con tecnica', last.get('techniqueId')=='squeeze' and bool(last.get('protocolId')), str(last.get('techniqueId')))
         await p.evaluate("location.hash='#/guida/tecniche'"); await p.wait_for_timeout(400)
@@ -434,7 +475,7 @@ async def main():
         await p.click('.glow button:has-text("Più dettagli")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet'); await p.wait_for_timeout(300)
         check('form: venuto prima segnato', await p.evaluate("[...document.querySelectorAll('.sheet-wrap:not(.out) .sheet .seg button[aria-pressed=true]')].some(b=>b.textContent==='Sì' && b.closest('.field')?.textContent.includes('prima di volerlo'))"))
         await p.click('.sheet-wrap:not(.out) .sheet .seg button:text-is("4")')
-        await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva sessione")'); await p.wait_for_timeout(500)
+        await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva modifiche")'); await p.wait_for_timeout(500)
         last = await vault(p, "V.list('sessions').sort((a,b)=>b.updatedAt-a.updatedAt)[0]")
         check('sessione: soglia, salita, incidente, erezione', last.get('accident') is True and last.get('peakLevel') == peak and isinstance(last.get('climbSec'), int) and last.get('erection') == 4, str({k: last.get(k) for k in ['accident','peakLevel','climbSec','erection']}))
         # voce personale: import, cifratura, uso nella sessione
@@ -507,6 +548,42 @@ async def main():
         j = json.loads(open(await (await dl1.value).path(), encoding='utf-8').read())
         csv = open(await (await dl2.value).path(), encoding='utf-8').read()
         check('esportazione in chiaro: JSON e CSV', len(j['sessions']) > 50 and 'protocols' in j and csv.startswith('date,kind') and csv.count('\n') > 50, f"{len(j['sessions'])} sessioni")
+        # ---- v5: illustrazioni cifrate, sottofondo, ritratto, testi espliciti ----
+        await p.evaluate("location.hash='#/altro/sicurezza'"); await p.wait_for_timeout(600)
+        await p.set_input_files('[data-illus-input]', files=[
+            {'name': 'squeeze.png', 'mimeType': 'image/png', 'buffer': tiny_png()},
+            {'name': 'nessuna.png', 'mimeType': 'image/png', 'buffer': tiny_png()},
+            {'name': 'onde.png', 'mimeType': 'image/png', 'buffer': b'non sono un png ma ci provo'}])
+        await p.wait_for_timeout(800)
+        check('illustrazioni: importata, nome e contenuto sbagliati scartati', 'squeeze.png' in await p.inner_text('main') and 'scartate' in await p.inner_text('#toasts') and 'onde.png' not in await p.inner_text('main .list'))
+        img_plain = await p.evaluate("""new Promise(r=>{const q=indexedDB.open('ritmo');q.onsuccess=()=>{const st=q.result.transaction('kv').objectStore('kv');const k=st.getAllKeys();k.onsuccess=()=>{const ks=k.result.filter(x=>String(x).startsWith('img:'));if(!ks.length)return r('nessun file');const g=st.get(ks[0]);g.onsuccess=()=>{const b=new Uint8Array(g.result.ct);r(b[1]===0x50&&b[2]===0x4e&&b[3]===0x47?'in chiaro':'cifrato')}}}})""")
+        check('illustrazioni: cifrate in IndexedDB', img_plain == 'cifrato', img_plain)
+        await p.evaluate("location.hash='#/guida/tecniche'"); await p.wait_for_timeout(400)
+        await p.click('main .item:has-text("Squeeze")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet .illus img', timeout=5000)
+        check('illustrazioni: mostrate nella scheda', await p.evaluate("document.querySelector('.sheet-wrap:not(.out) .illus img').src.startsWith('blob:')"))
+        check('testi espliciti nella scheda', 'cappella' in (await p.inner_text('.sheet-wrap:not(.out) .sheet')).lower())
+        await p.keyboard.press('Escape'); await p.wait_for_timeout(300)
+        await vault(p, "V.saveSettings({ambient:'respiro'})")
+        await p.evaluate("location.hash='#/guida'"); await p.wait_for_timeout(400)
+        await p.click('main .lead'); await p.wait_for_selector('.run'); await p.wait_for_timeout(600)
+        await to_climb(p); await p.wait_for_timeout(400)
+        check('sessione: resto dell app inerte', await p.evaluate("document.getElementById('app').inert === true"))
+        await p.focus('.lv-pad button[data-v="3"]'); await p.keyboard.press(' '); await p.wait_for_timeout(200)
+        check('spazio su un pulsante lo preme, non ferma la sessione', await p.get_attribute('.run', 'data-phase') == 'crescita' and await p.get_attribute('.lv-pad button[data-v="3"]', 'aria-pressed') == 'true')
+        await p.click('.run .link:has-text("Sono venuto")'); await p.wait_for_selector('.glow'); await p.wait_for_timeout(300)
+        bozza = await vault(p, "V.list('sessions').sort((a,b)=>b.updatedAt-a.updatedAt)[0]")
+        check('diario a gesti: bozza salvata subito, da completare', bozza.get('quick') is True and bozza.get('accident') is True)
+        await glow_discard(p)
+        check('diario a gesti: "Non salvare" toglie la bozza', not await vault(p, f"V.getRec('sessions','{bozza['id']}')") and await p.evaluate("document.getElementById('app').inert === false"))
+        await vault(p, "V.saveSettings({ambient:'off'})")
+        await p.evaluate("location.hash='#/statistiche'"); await p.wait_for_timeout(1500)
+        check('numeri: il tuo ritratto', await p.locator('.portrait .pcard').count() >= 2)
+        check('grafici animati', await p.locator('.chart .grow').count() > 3 and await p.locator('.chart .draw').count() >= 1)
+        await p.screenshot(path=SHOTS+'39-ritratto.png')
+        await p.evaluate("location.hash='#/oggi'"); await p.wait_for_timeout(300)
+        await open_kegel(p); await p.wait_for_timeout(1300)
+        check('Kegel con aura', await p.locator('.run.kegel .aura').count() == 1)
+        await p.screenshot(path=SHOTS+'40-kegel.png'); await p.click('.run >> text=Esci')
         # ---- v4: metronomo, trofei raccolti, riepilogo, Face ID ----
         m = await p.evaluate("(async()=>{ const M=await import('./js/metronome.js'); return [M.baseBpm('crescita',1,60), M.baseBpm('crescita',8,60), M.baseBpm('pausa',5,60), M.baseBpm('finale',1,60,60), M.shapeBpm(100,'strappi',8,0), M.shapeBpm(100,'strappi',3,0), M.baseBpm('prep',1,60)]; })()")
         check('metronomo: battiti per fase e livello', m == [60, 109, 0, 160, 150, 100, 0], str(m))
@@ -558,7 +635,7 @@ async def main():
         # sync setup
         await p.evaluate("location.hash='#/altro/sicurezza'"); await p.wait_for_timeout(500)
         await p.fill('input[placeholder="github_pat_…"]','github_pat_TEST')
-        exp = await p.evaluate("(()=>{const x=new Date(); x.setDate(x.getDate()+5); return x.toISOString().slice(0,10)})()")
+        exp = await p.evaluate("(()=>{const x=new Date(); x.setDate(x.getDate()+5); return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`})()")
         await p.fill('main input[type=date]', exp)
         await p.click('text=Salva e sincronizza'); await p.wait_for_timeout(2500)
         await p.evaluate("location.hash='#/oggi'"); await p.wait_for_timeout(600)
@@ -574,6 +651,14 @@ async def main():
         await q.click('button:has-text("Ripristina")'); await q.wait_for_selector('.quick', timeout=20000)
         nB=await q.evaluate("(async()=> (await import('./js/vault.js')).list('sessions').length)()")
         print('B sessions after restore:', nB)
+        # voce e illustrazioni: caricate da A, cifrate, scaricate da B al primo avvio
+        nA_files = await p.evaluate("(async()=>{ const l=await (await import('./js/vault.js')).getLocal(); return (l.voice||[]).length+(l.illus||[]).length })()")
+        check('file: A li carica tutti su GitHub', nA_files > 0 and len(media) == nA_files, f'{len(media)} su {nA_files}')
+        check('file: su GitHub restano cifrati', media and not any('VOCEMARKER' in m['text'] or 'IHDR' in m['text'] for m in media.values()) and all(json.loads(m['text'])['app']=='ritmo-media' for m in media.values()))
+        await q.wait_for_timeout(2500)
+        gotB = await q.evaluate("""(async()=>{ const V=await import('./js/vault.js'); const l=await V.getLocal(); const v=(l.voice||[])[0], x=(l.illus||[])[0]; if(!v||!x) return 'mancano: voce '+(l.voice||[]).length+', illustrazioni '+(l.illus||[]).length;
+            const a=new TextDecoder().decode(new Uint8Array(await V.readAudio(v.id))); const b=new Uint8Array(await V.readImage(x.id)); return a.includes('VOCEMARKER') && b[1]===0x50 && x.tech==='squeeze' ? 'ok' : 'contenuto diverso'; })()""")
+        check('file: B ritrova voce e illustrazioni', gotB == 'ok', gotB)
         await q.evaluate("(async()=>{const V=await import('./js/vault.js'); await V.put('ideas',{id:'fromB',title:'Idea da B',cat:'Tecnica',status:'da provare'});})()")
         await q.evaluate("(async()=>{ await (await import('./js/app.js')).App.syncNow() })()"); await q.wait_for_timeout(2500)
         await p.evaluate("(async()=>{ await (await import('./js/app.js')).App.syncNow() })()"); await p.wait_for_timeout(2500)
@@ -587,6 +672,10 @@ async def main():
         reenc = await p.evaluate("""(async()=>{ const V=await import('./js/vault.js'); const l=await V.getLocal(); const v=(l.voice||[])[0]; if(!v) return 'nessun file';
             try { const b=new Uint8Array(await V.readAudio(v.id)); return new TextDecoder().decode(b).includes('VOCEMARKER') ? 'ok' : 'contenuto diverso'; } catch(e) { return 'errore '+e.name; } })()""")
         check('voce personale ricifrata dopo il cambio di passphrase', reenc == 'ok', reenc)
+        img2 = await p.evaluate("(async()=>{ const V=await import('./js/vault.js'); const l=await V.getLocal(); const x=(l.illus||[])[0]; if(!x) return 'nessuna'; try { const b=new Uint8Array(await V.readImage(x.id)); return b[1]===0x50 ? 'ok' : 'contenuto diverso'; } catch(e) { return 'errore '+e.name; } })()")
+        check('illustrazioni ricifrate dopo il cambio di passphrase', img2 == 'ok', img2)
+        new_salt = await p.evaluate("(async()=> (await import('./js/vault.js')).currentSaltB64())()")
+        check('file: ricaricati su GitHub con la chiave nuova', media and all(json.loads(m['text'])['kdf']['salt']==new_salt for m in media.values()))
         print('remote:', json.loads(remote['content']).get('keyDate'), json.loads(remote['content'])['kdf']['salt'], 'sha', remote['sha'])
         print('B state:', await q.evaluate("(async()=>{const V=await import('./js/vault.js'); const S=await import('./js/sync.js'); return {unlocked:V.isUnlocked(), conf: await S.configured(), keyDate:V.currentKeyDate(), salt:V.currentSaltB64(), html: document.body.innerText.slice(0,200)} })()"))
         sync=asyncio.create_task(q.evaluate("(async()=>{ await (await import('./js/app.js')).App.syncNow() })()"))
@@ -599,6 +688,14 @@ async def main():
         try:
             await q.wait_for_selector('.quick', timeout=15000); check('B si sblocca con la nuova passphrase', True)
         except Exception: check('B si sblocca con la nuova passphrase', False)
+        await q.wait_for_timeout(2500)
+        voiceB = await q.evaluate("(async()=>{ const V=await import('./js/vault.js'); const v=((await V.getLocal()).voice||[])[0]; try { return new TextDecoder().decode(new Uint8Array(await V.readAudio(v.id))).includes('VOCEMARKER') ? 'ok' : 'diverso'; } catch(e) { return 'errore '+e.name; } })()")
+        check('file: B legge la voce anche dopo il cambio di passphrase', voiceB == 'ok', voiceB)
+        # eliminata su B, sparisce da GitHub e da A
+        await q.evaluate("(async()=>{ const I=await import('./js/illus.js'); const x=(await I.listIllus())[0]; await I.removeIllus(x.id); await (await import('./js/app.js')).App.syncNow(); })()"); await q.wait_for_timeout(2500)
+        await p.evaluate("(async()=>{ await (await import('./js/app.js')).App.syncNow() })()"); await p.wait_for_timeout(2500)
+        leftA = await p.evaluate("(async()=> ((await (await import('./js/vault.js')).getLocal()).illus||[]).length)()")
+        check('file: eliminato su B, sparisce da GitHub e da A', leftA == 0 and not any(json.loads(m['text'])['kind']=='img' for m in media.values()), f'A {leftA}, GitHub {len(media)}')
         # desktop: ogni schermata a 1280x860
         await p.set_viewport_size({'width':1280,'height':860})
         await screens(p, 'd')

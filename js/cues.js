@@ -100,7 +100,9 @@ export async function importVoiceFiles(files) {
     if (!AUDIO_TYPES.test(type)) { skipped.push(`${f.name}: formato non supportato`); continue; }
     const id = `${event}-${crypto.randomUUID()}`;
     await V.writeAudio(id, await f.arrayBuffer());
-    voice.push({ id, event, name: f.name.slice(0, 80), type, size: f.size });
+    const item = { id, event, name: f.name.slice(0, 80), type, size: f.size };
+    voice.push(item);
+    await V.put('media', { ...item, kind: 'audio' }); // così arriva anche sugli altri dispositivi
     done.push(f.name);
   }
   await V.setLocal({ ...(await V.getLocal()), voice });
@@ -114,6 +116,7 @@ export async function removeVoiceFile(id) {
   const local = await V.getLocal();
   await V.deleteAudio(id);
   await V.setLocal({ ...local, voice: (local.voice || []).filter(v => v.id !== id) });
+  await V.remove('media', id);
 }
 
 // Un player per sessione: decifra i file all'inizio, li tiene come blob in memoria e li libera alla fine.

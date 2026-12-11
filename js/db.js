@@ -23,6 +23,8 @@ export const get = k => tx('readonly', st => st.get(k));
 export const set = (k, v) => tx('readwrite', st => st.put(v, k));
 export const del = k => tx('readwrite', st => st.delete(k));
 export const clearAll = () => tx('readwrite', st => st.clear());
+// Tutto o niente: o finiscono scritte tutte le coppie [chiave, valore], o nessuna.
+export const setMany = entries => tx('readwrite', st => { let r; for (const [k, v] of entries) r = st.put(v, k); return r; });
 
 // Chiede al browser di non cancellare i dati sotto pressione di spazio.
 export async function persistStorage() {

@@ -72,7 +72,7 @@ export function bars(values, { height = 150, unit = '' } = {}) {
   values.forEach((v, i) => {
     const x = left + i * slot + (slot - bw) / 2;
     const yy = y(v.value), hh = Math.max(0, H - bottom - yy);
-    if (hh > 0) svg.append(s('path', { d: roundedTop(x, yy, bw, hh, Math.min(4, bw / 2)), fill: 'var(--red)' }));
+    if (hh > 0) svg.append(s('path', { class: 'grow', style: `animation-delay:${Math.min(600, i * 35)}ms`, d: roundedTop(x, yy, bw, hh, Math.min(4, bw / 2)), fill: 'var(--red)' }));
     svg.append(s('rect', { class: 'hit', x: left + i * slot, y: top, width: slot, height: H - top - bottom, 'data-tip': v.tip ?? `${v.label}: ${v.value}${unit}` }));
     if (v.showLabel) svg.append(s('text', { x: x + bw / 2, y: H - 6, 'text-anchor': 'middle' }, v.label));
   });
@@ -101,9 +101,9 @@ export function line(points, { min = 0, max = 10, height = 150 } = {}) {
   }
   let d = '', pen = false;
   points.forEach((p, i) => { if (p.value == null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${x(i)},${y(p.value)}`; pen = true; });
-  svg.append(s('path', { d, fill: 'none', stroke: 'var(--red)', 'stroke-width': 2.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+  svg.append(s('path', { class: 'draw', pathLength: 1, d, fill: 'none', stroke: 'var(--red)', 'stroke-width': 2.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
   points.forEach((p, i) => {
-    if (p.value != null) svg.append(s('circle', { cx: x(i), cy: y(p.value), r: 4, fill: 'var(--red)', stroke: 'var(--bg)', 'stroke-width': 2 }));
+    if (p.value != null) svg.append(s('circle', { class: 'pop', style: `animation-delay:${300 + Math.round(900 * (n === 1 ? 0 : i / (n - 1)))}ms`, cx: x(i), cy: y(p.value), r: 4, fill: 'var(--red)', stroke: 'var(--bg)', 'stroke-width': 2 }));
     const w = (W - left) / Math.max(1, n);
     svg.append(s('rect', { class: 'hit', x: x(i) - w / 2, y: top, width: w, height: H - top - bottom, 'data-tip': p.tip ?? `${p.label}: ${p.value ?? 'nessun dato'}` }));
     if (p.showLabel) svg.append(s('text', { x: x(i), y: H - 6, 'text-anchor': 'middle' }, p.label));

@@ -52,6 +52,7 @@ export function renderStats(main, App) {
     const labelEvery = Math.ceil(per.length / 6);
 
     body.append(
+      portrait(ctx, xs, App),
       h('section', { class: 'stats' },
         h('div', { class: 'stat' }, h('b', null, xs.length), h('span', null, 'sessioni')),
         h('div', { class: 'stat' }, h('b', null, fmtNum(round1(xs.length / (days / 7)))), h('span', null, 'a settimana')),
@@ -116,6 +117,27 @@ export function renderStats(main, App) {
       h('button', { class: 'btn small', 'data-recap': '', onclick: () => openRecap(App, { runGuided }) }, 'Rivedi la settimana')),
     body));
   draw();
+}
+
+// Ritratto: le scoperte più solide del periodo, come frasi. Solo ciò che ha abbastanza casi.
+function portrait(ctx, xs, App) {
+  const cards = [];
+  const avgI = ss => { const v = ss.filter(s => s.intensity).map(s => s.intensity); return v.length ? round1(v.reduce((a, b) => a + b, 0) / v.length) : null; };
+  const top = armStats(ctx.guided).filter(a => a.n >= 2 && a.mean).sort((a, b) => b.mean - a.mean)[0];
+  if (top) cards.push({ tone: 'rose', k: App.say('Ti fa venire più forte', 'Il protocollo migliore'), t: top.name, d: `Orgasmo medio ${fmtNum(round1(top.mean))} su ${top.n} sessioni.` });
+  const when = timeAnalysis(xs).filter(r => r.n >= 3 && r.avg != null).sort((a, b) => b.avg - a.avg)[0];
+  if (when) cards.push({ tone: 'candle', k: 'Il tuo momento', t: when.label, d: `${fmtNum(when.avg)} di media su ${when.n} sessioni.` });
+  const rest = restAnalysis(ctx.sessions).best;
+  if (rest) cards.push({ tone: 'moon', k: 'La pausa giusta', t: rest.label || rest.phrase, d: `Vieni più forte ${rest.phrase}: ${fmtNum(rest.avg)} su ${rest.n}.` });
+  const f = bestFactors({ ...ctx, sessions: xs }, { techs: TECHNIQUES }).find(r => r.solid && r.diff > 0);
+  if (f) cards.push({ tone: 'wine', k: 'Funziona davvero', t: f.label, d: `${fmtNum(f.with)} con, ${fmtNum(f.without)} senza: oltre il margine d'errore.` });
+  const now = new Date(), d30 = addDays(now, -30), d60 = addDays(now, -60);
+  const a = avgI(ctx.sessions.filter(s => new Date(s.date) >= d30)), b = avgI(ctx.sessions.filter(s => { const d = new Date(s.date); return d >= d60 && d < d30; }));
+  if (a != null && b != null && a !== b) cards.push({ tone: a > b ? 'rose' : 'moon', k: 'Ultimo mese', t: a > b ? 'In salita' : 'In calo', d: `Orgasmo medio ${fmtNum(a)} contro ${fmtNum(b)} del mese prima.` });
+  if (!cards.length) return null;
+  return h('section', { class: 'stack' }, h('h2', null, 'Il tuo ritratto'),
+    h('div', { class: 'portrait', role: 'list' }, cards.map((c, i) => h('div', { class: `pcard ${c.tone}`, role: 'listitem', style: `animation-delay:${i * 70}ms` },
+      h('span', { class: 'k' }, c.k), h('b', null, c.t), h('span', { class: 'pd' }, c.d)))));
 }
 
 // Controllo: quanto ci metti ad arrivare alla soglia, quanti stop reggi, quante volte vieni prima del previsto.

@@ -6,8 +6,11 @@ import { diverging, bars } from './charts.js';
 import { renderToys, renderLibrary, renderFantasies } from './v-collections.js';
 import { CUE_MODES, EVENTS, createPlayer, unlockAudio, importVoiceFiles, listVoice, removeVoiceFile } from './cues.js';
 import { personalThresholds, erectionTrend } from './algo.js';
-import { METRO_PATTERNS, METRO_SOUNDS, METRO_BASE } from './metronome.js';
+import { METRO_PATTERNS, METRO_SOUNDS, METRO_BASE, AMBIENTS } from './metronome.js';
+import { openIntro } from './v-recap.js';
 import * as Bio from './bio.js';
+import { importIllus, listIllus, removeIllus, illusUrl } from './illus.js';
+import { TECHNIQUES } from './techniques.js';
 
 const SUBS = [
   { id: 'benessere', label: 'Benessere', about: 'Check-in quotidiani e cosa muove la tua voglia' },
@@ -17,7 +20,7 @@ const SUBS = [
   { id: 'fantasie', label: 'Fantasie', about: 'Il tuo diario, con tag, voti e ricerca' },
   { id: 'idee', label: 'Idee', about: 'Cose da provare, obiettivi, preferiti' },
   { id: 'trofei', label: 'Trofei', about: 'Quelli sbloccati e quelli a un passo' },
-  { id: 'sicurezza', label: 'Impostazioni', about: 'Profilo, Face ID, segnali, voce e metronomo, sync, backup' },
+  { id: 'sicurezza', label: 'Impostazioni', about: 'Profilo, Face ID, segnali, voce, metronomo, illustrazioni, sync, backup' },
 ];
 
 export function renderMore(main, App, setTitle) {
@@ -300,11 +303,14 @@ async function sicurezza(main, App) {
       field('Peso (kg)', weight, 'Serve solo per stimare le calorie bruciate.'),
       field('Blocco automatico dopo', lockMin),
       discreet,
+      h('button', { class: 'link', style: 'justify-self:start', onclick: () => openIntro(App) }, 'Rivedi l\'introduzione'),
       h('button', { class: 'btn primary', onclick: async () => { await V.saveSettings({ weightKg: weight.value ? Number(weight.value) : null, autoLockMin: lockMin.get(), discreet: discreet.get() }); toast('Impostazioni salvate'); App.refresh(); } }, 'Salva')),
 
     await bioSettings(App),
 
     await guidedSettings(App),
+
+    illusSettings(App),
 
     h('section', { class: 'panel stack' }, h('h2', null, 'Sincronizzazione con GitHub'),
       h('p', { class: 'small muted' }, 'Su GitHub va solo il file cifrato, in un repository privato separato dal codice. Il token resta su questo dispositivo, cifrato.'),
@@ -334,13 +340,18 @@ async function sicurezza(main, App) {
         e.preventDefault();
         if (p1.value.length < 12) return toast('Almeno 12 caratteri.', 'error');
         if (p1.value !== p2.value) return toast('Le due passphrase non coincidono.', 'error');
-        await V.changePassphrase(p1.value);
-        p1.value = p2.value = '';
-        const hadBio = await Bio.enabled();
-        await Bio.disable();
-        toast(`Passphrase cambiata. Sugli altri dispositivi ti verrà chiesta alla prossima sincronizzazione.${hadBio ? ' Riattiva Face ID.' : ''}`);
-        if (hadBio) App.refresh();
-        App.syncNow({ quiet: true });
+        const btn = e.currentTarget.querySelector('button');
+        if (btn.disabled) return;
+        btn.disabled = true;
+        try {
+          await V.changePassphrase(p1.value);
+          const hadBio = await Bio.enabled();
+          await Bio.disable();
+          toast(`Passphrase cambiata. Sugli altri dispositivi ti verrà chiesta alla prossima sincronizzazione.${hadBio ? ' Riattiva Face ID.' : ''}`);
+          if (hadBio) App.refresh();
+          App.syncNow({ quiet: true });
+        } catch (err) { toast(`Passphrase non cambiata: è rimasta quella di prima. ${err.message || ''}`, 'error'); }
+        finally { p1.value = p2.value = ''; btn.disabled = false; }
       } },
       h('input', { type: 'text', autocomplete: 'username', name: 'username', value: 'ritmo', hidden: true }),
       field('Nuova passphrase', p1), field('Ripeti', p2), h('button', { class: 'btn' }, 'Cambia passphrase'))),
@@ -371,16 +382,17 @@ async function bioSettings(App) {
     const pass = h('input', { type: 'password', autocomplete: 'current-password', name: 'password', 'aria-label': 'Passphrase attuale' });
     const go = h('button', { class: 'btn primary', hidden: true, 'data-bio-enable': '' }, 'Attiva Face ID');
     const check = h('button', { class: 'btn', 'data-bio-check': '' }, 'Continua');
-    let ok = '';
+    let ok = '', uid = null;
     check.onclick = async () => {
       check.disabled = true;
-      try { await App.V.keyForEnvelope(await App.V.envelope(), pass.value); ok = pass.value; check.hidden = true; go.hidden = false; go.focus(); }
+      try { await App.V.keyForEnvelope(await App.V.envelope(), pass.value); uid = await Bio.userIdReady(); ok = pass.value; pass.value = ''; check.hidden = true; go.hidden = false; go.focus(); }
       catch { toast('Passphrase errata.', 'error'); }
       finally { check.disabled = false; }
     };
     go.onclick = async () => {
-      try { await Bio.enable(ok); ok = ''; toast('Face ID attivo'); draw(); }
-      catch (e) { toast(e.name === 'NotAllowedError' ? 'Face ID annullato.' : e.message, 'error'); }
+      try { await Bio.enable(ok, uid); toast('Face ID attivo'); draw(); }
+      catch (e) { toast(e.name === 'NotAllowedError' ? 'Face ID annullato.' : e.message, 'error'); go.hidden = true; check.hidden = false; }
+      finally { ok = ''; }
     };
     sec.append(h('p', { class: 'small muted prose' }, 'Apri l\'archivio col volto invece di scrivere la passphrase. Resta tutto su questo dispositivo: la passphrase viene cifrata con un segreto che la passkey rilascia solo dopo Face ID.'),
       field('Passphrase attuale', pass), h('div', { class: 'row' }, check, go));
@@ -400,6 +412,7 @@ async function guidedSettings(App) {
   const metroSound = seg(METRO_SOUNDS, st.metroSound || 'battito');
   const metroPattern = seg(METRO_PATTERNS, st.metroPattern || 'sale');
   const metroBase = h('input', { type: 'number', min: METRO_BASE.min, max: METRO_BASE.max, inputmode: 'numeric', value: st.metroBase || METRO_BASE.def });
+  const ambient = seg(AMBIENTS, st.ambient || 'off');
   const dimRun = toggle('Luce bassa', !!st.dimRun, 'La sessione parte con lo schermo attenuato, per il buio.');
   const files = h('div', { class: 'list' });
   const fileIn = h('input', { type: 'file', accept: 'audio/*,.m4a,.mp3,.wav,.aac,.ogg', multiple: true, hidden: true, 'data-voice-input': '', onchange: async () => {
@@ -427,16 +440,49 @@ async function guidedSettings(App) {
     field('Soglia di stop', thr, auto.reason),
     metroOn, field('Suono del battito', metroSound), field('Andamento', metroPattern, 'Costante: sale solo col livello. A onde: accelera e rallenta. A strappi: ogni tanto quattro colpi veloci.'),
     field('Battiti al minuto di partenza', metroBase, `Da ${METRO_BASE.min} a ${METRO_BASE.max}. A ogni livello di eccitazione si aggiungono 7 battiti.`),
+    field('Sottofondo', ambient, 'Respiro: un fruscio che si gonfia e si sgonfia col ritmo del respiro. Penombra: un bordone basso e caldo. Meglio in cuffia.'),
     dimRun,
     h('button', { class: 'btn primary', style: 'justify-self:start', onclick: async () => {
       const base = Math.round(Math.min(METRO_BASE.max, Math.max(METRO_BASE.min, Number(metroBase.value) || METRO_BASE.def)));
-      await V.saveSettings({ cues: cues.get(), threshold: thr.get(), metroOn: metroOn.get(), metroSound: metroSound.get(), metroPattern: metroPattern.get(), metroBase: base, dimRun: dimRun.get() });
+      await V.saveSettings({ cues: cues.get(), threshold: thr.get(), metroOn: metroOn.get(), metroSound: metroSound.get(), metroPattern: metroPattern.get(), metroBase: base, dimRun: dimRun.get(), ambient: ambient.get() });
       metroBase.value = base; toast('Impostazioni salvate');
     } }, 'Salva'),
     h('h3', null, 'Voce personale'),
-    h('p', { class: 'small muted prose' }, 'I tuoi file audio per ogni momento della sessione. Restano solo su questo dispositivo, cifrati con la tua passphrase, e non vanno su GitHub. Per usarli scegli "Voce personale" nei segnali; dove manca un file suona il tono.'),
+    h('p', { class: 'small muted prose' }, 'I tuoi file audio per ogni momento della sessione, cifrati con la tua passphrase. Con la sincronizzazione attiva li importi una volta e arrivano su tutti i tuoi dispositivi, sempre cifrati, nel repository privato. Per usarli scegli "Voce personale" nei segnali; dove manca un file suona il tono.'),
     files,
     h('button', { class: 'btn', style: 'justify-self:start', onclick: () => fileIn.click() }, 'Importa file audio'), fileIn);
+}
+
+// ---------- Illustrazioni delle tecniche ----------
+function illusSettings(App) {
+  const list = h('div', { class: 'list' });
+  const fileIn = h('input', { type: 'file', accept: 'image/webp,image/png,image/jpeg,image/avif', multiple: true, hidden: true, 'data-illus-input': '', onchange: async () => {
+    const r = await importIllus([...fileIn.files]);
+    fileIn.value = '';
+    toast(`${r.done.length} immagini importate${r.skipped.length ? `, ${r.skipped.length} scartate: ${r.skipped.join('; ')}` : ''}`, r.skipped.length ? 'error' : '');
+    draw();
+  } });
+  const urls = [];
+  // Le immagini decifrate vivono solo finché la sezione è a schermo: al blocco o al cambio pagina le libero.
+  const off = App.V.onChange(w => { if (w === 'lock') { urls.splice(0).forEach(u => URL.revokeObjectURL(u)); off(); } });
+  const draw = async () => {
+    urls.splice(0).forEach(u => URL.revokeObjectURL(u));
+    clear(list);
+    const xs = await listIllus();
+    if (!xs.length) { list.append(h('p', { class: 'hint' }, `Nessuna immagine. Il nome del file è l'id della tecnica: ${TECHNIQUES.map(t => t.id).join(', ')}. Formati: webp, png, jpg, avif, al massimo 4 MB.`)); return; }
+    for (const x of xs) {
+      const t = TECHNIQUES.find(y => y.id === x.tech);
+      const th = h('span', { class: 'thumb' });
+      illusUrl(x.tech).then(u => { if (!u) return; if (!list.isConnected) return URL.revokeObjectURL(u); urls.push(u); th.append(h('img', { src: u, alt: '' })); });
+      list.append(h('div', { class: 'item', style: 'cursor:default' },
+        h('div', { class: 'row', style: 'flex-wrap:nowrap' }, th, h('div', null, t?.nome || x.tech, h('div', { class: 'meta' }, `${x.name}, ${Math.round(x.size / 1024)} kB`))),
+        h('button', { class: 'btn ghost small', 'aria-label': `Elimina ${x.name}`, onclick: async () => { await removeIllus(x.id); draw(); } }, 'Elimina')));
+    }
+  };
+  draw();
+  return h('section', { class: 'panel stack' }, h('h2', null, 'Illustrazioni'),
+    h('p', { class: 'small muted prose' }, 'Un\'immagine per tecnica, mostrata nella scheda e durante la sessione. Cifrate come la voce personale: con la sincronizzazione attiva le importi una volta e le ritrovi su tutti i tuoi dispositivi.'),
+    list, h('button', { class: 'btn', style: 'justify-self:start', onclick: () => fileIn.click() }, 'Importa immagini'), fileIn);
 }
 
 // ---------- Esportazione in chiaro ----------

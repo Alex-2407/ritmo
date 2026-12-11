@@ -20,7 +20,7 @@
   /* Pelle */
   --ink: #f4e6e1;
   --muted: #c4a9ad;
-  --faint: #8f7580;
+  --faint: #a2888f;
   /* Rossore, vino, candela, luna */
   --rose: #e4788c;
   --rose-hot: #ff9aab;
@@ -141,10 +141,12 @@ main { padding: 0 20px calc(120px + var(--safe-b)); max-width: 820px; width: 100
 }
 
 /* Transizioni tra schermate (View Transitions dove c'è) */
-::view-transition-old(root) { animation: vt-out .18s var(--ease-in) both; }
-::view-transition-new(root) { animation: vt-in .42s var(--ease) both; }
-@keyframes vt-out { to { opacity: 0; filter: blur(4px); } }
-@keyframes vt-in { from { opacity: 0; transform: translateY(12px); filter: blur(6px); } }
+/* Brevi: durante la transizione i tocchi non arrivano alla pagina. */
+::view-transition-old(root) { animation: vt-out .12s var(--ease-in) both; }
+::view-transition-new(root) { animation: vt-in .26s var(--ease) both; }
+/* Solo opacità e spostamento: la sfocatura a tutto schermo costa troppo sui telefoni. */
+@keyframes vt-out { to { opacity: 0; } }
+@keyframes vt-in { from { opacity: 0; transform: translateY(12px); } }
 .tabbar { view-transition-name: tabbar; }
 ::view-transition-old(tabbar), ::view-transition-new(tabbar) { animation: none; }
 
@@ -504,7 +506,8 @@ body.veiled #app, body.veiled .run, body.veiled .sheet-wrap, body.veiled .over {
 .story .bars i { flex: 1; height: 3px; border-radius: 2px; background: rgb(244 230 225 / .22); overflow: hidden; }
 .story .bars i b { display: block; height: 100%; width: 0; background: var(--ink); }
 .story .bars i.done b { width: 100%; }
-.story .close { position: absolute; right: 12px; top: calc(var(--safe-t) + 22px); z-index: 4; }
+.story .story-tools { position: absolute; right: 12px; top: calc(var(--safe-t) + 22px); z-index: 4; display: flex; gap: 8px; }
+.story .story-tools .icon-btn { font-size: 1rem; }
 .slide { position: absolute; inset: 0; display: grid; align-content: center; gap: 18px; padding: calc(var(--safe-t) + 70px) 28px calc(var(--safe-b) + 90px); }
 .slide.in > * { animation: slideIn .7s var(--ease) both; }
 .slide.in > *:nth-child(2) { animation-delay: .08s; } .slide.in > *:nth-child(3) { animation-delay: .16s; } .slide.in > *:nth-child(4) { animation-delay: .24s; }
@@ -599,7 +602,7 @@ table.data td.num, table.data th.num { text-align: right; }
 .scroll-x { overflow-x: auto; border-radius: var(--r-m); }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+  *, *::before, *::after { animation-duration: .001ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
   ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
   .lock .pulse path { stroke-dashoffset: 0; }
   .bloom { display: none; }
@@ -614,3 +617,40 @@ table.data td.num, table.data th.num { text-align: right; }
 .toast-action { background: transparent; color: var(--rose); border: 0; font: inherit; font-weight: 760; min-height: 44px; padding: 0 4px; cursor: pointer; }
 .toast-action:focus-visible { outline: 2px solid var(--rose); outline-offset: 2px; }
 .surprise .item { align-items: center; }
+
+/* ---------- v5: ritratto, grafici vivi, illustrazioni, Kegel ---------- */
+/* Il tuo ritratto: schede che scorrono in orizzontale */
+.portrait { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(230px, 78%); gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; margin: 0 -20px; padding: 2px 20px 6px; }
+.portrait::-webkit-scrollbar { display: none; }
+@media (min-width: 700px) { .portrait { grid-auto-flow: row; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); margin: 0; padding: 0; overflow: visible; } }
+.pcard { scroll-snap-align: start; position: relative; overflow: hidden; isolation: isolate; display: grid; gap: 6px; align-content: end; min-height: 168px; padding: 18px; border-radius: var(--r-l); border: 1px solid var(--line-soft); background: var(--s1); animation: slideIn .6s var(--ease) both; }
+.pcard::before { content: ''; position: absolute; inset: -30% -30% auto auto; width: 90%; aspect-ratio: 1; border-radius: 50%; filter: blur(26px); z-index: -1; opacity: .75; }
+.pcard.rose::before { background: radial-gradient(circle, rgb(228 120 140 / .6), transparent 65%); }
+.pcard.candle::before { background: radial-gradient(circle, rgb(240 178 122 / .55), transparent 65%); }
+.pcard.moon::before { background: radial-gradient(circle, rgb(154 168 224 / .5), transparent 65%); }
+.pcard.wine::before { background: radial-gradient(circle, rgb(107 31 58 / .95), transparent 65%); }
+.pcard .k { color: var(--muted); font-size: .84rem; }
+.pcard b { font-family: var(--serif); font-weight: 500; font-size: 1.7rem; line-height: 1.05; letter-spacing: -0.02em; }
+.pcard .pd { color: color-mix(in srgb, var(--ink) 82%, transparent); font-size: .9rem; }
+
+/* Grafici che si disegnano all'apertura */
+.chart .grow { transform-box: fill-box; transform-origin: bottom; animation: grow .7s var(--ease) both; }
+.chart .draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: drawline 1.3s var(--ease) .1s forwards; }
+.chart .pop { transform-box: fill-box; transform-origin: center; animation: pop .45s var(--ease) both; }
+@keyframes drawline { to { stroke-dashoffset: 0; } }
+@keyframes pop { from { transform: scale(0); opacity: 0; } }
+
+/* Illustrazioni delle tecniche (importate e cifrate sul dispositivo) */
+.illus { margin: 0; border-radius: var(--r-l); overflow: hidden; background: var(--s2); border: 1px solid var(--line-soft); }
+.illus img { display: block; width: 100%; max-height: 56dvh; object-fit: contain; }
+.thumb { display: inline-grid; width: 40px; height: 40px; border-radius: 12px; overflow: hidden; flex: none; background: var(--s2); vertical-align: middle; margin-right: 10px; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; }
+.passi { display: inline-flex; align-items: center; }
+
+/* Kegel: rossore quando stringi, luna nel reverse, penombra nel recupero */
+.run.kegel .a1 { transition: background 1s ease, transform .9s var(--ease), opacity 1s; }
+.run.kegel[data-k="hold"] .a1 { background: radial-gradient(circle, rgb(228 120 140 / .55), transparent 62%); transform: scale(.75); opacity: 1; }
+.run.kegel[data-k="reverse"] .a1 { background: radial-gradient(circle, rgb(154 168 224 / .45), transparent 62%); transform: scale(1.15); opacity: .9; }
+.run.kegel[data-k="rest"] .a1, .run.kegel:not([data-k]) .a1 { background: radial-gradient(circle, rgb(107 31 58 / .6), transparent 62%); transform: scale(.95); opacity: .6; }
+.run.kegel .a2 { background: radial-gradient(circle, rgb(240 178 122 / .18), transparent 65%); }
+.run.kegel .a3 { background: radial-gradient(circle, rgb(107 31 58 / .5), transparent 65%); }

@@ -16,6 +16,14 @@ export async function available() {
   catch { return false; }
 }
 export const enabled = async () => !!(await db.get(KEY));
+// Letto in anticipo: al tocco la richiesta biometrica deve partire subito, senza attese prima (Safari).
+export const record = async () => (await db.get(KEY)) || null;
+// Un identificativo fisso per dispositivo: riattivando, il Portachiavi sostituisce la passkey invece di accumularne.
+async function userId() {
+  let id = await db.get('bio-user');
+  if (!id) { id = b64(randomBytes(16)); await db.set('bio-user', id); }
+  return unb64(id);
+}
 export const disable = () => db.del(KEY);
 
 async function wrapKey(secret, credB64) {
@@ -36,11 +44,13 @@ async function prfSecret(credId, prfSalt) {
 }
 
 // Chiamare subito dentro un tocco dell'utente (prima di ogni attesa), altrimenti Safari rifiuta la richiesta.
-export async function enable(passphrase) {
+// uid: da userIdReady(), preparato prima del tocco.
+export const userIdReady = userId;
+export async function enable(passphrase, uid) {
   const prfSalt = randomBytes(32);
   const cred = await navigator.credentials.create({ publicKey: {
     rp: { name: 'Ritmo', id: location.hostname },
-    user: { id: randomBytes(16), name: 'ritmo', displayName: 'Ritmo' },
+    user: { id: uid || randomBytes(16), name: 'ritmo', displayName: 'Ritmo' },
     challenge: randomBytes(32), timeout: 60000,
     pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
     authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'preferred', userVerification: 'required' },
@@ -58,8 +68,7 @@ export async function enable(passphrase) {
 }
 
 // Restituisce la passphrase dopo Face ID. Lancia se annullato o se la passkey non è più valida.
-export async function passphrase() {
-  const rec = await db.get(KEY);
+export async function passphrase(rec) {
   if (!rec) throw new Error('Face ID non è attivo.');
   const k = await wrapKey(await prfSecret(unb64(rec.credId), unb64(rec.prfSalt)), rec.credId);
   const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(rec.iv), additionalData: aad(rec.credId) }, k, unb64(rec.ct));

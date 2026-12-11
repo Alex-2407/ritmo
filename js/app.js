@@ -9,6 +9,7 @@ import { renderLog } from './v-log.js';
 import { renderGuide } from './v-guide.js';
 import { renderStats } from './v-stats.js';
 import { renderMore } from './v-more.js';
+import { openIntro } from './v-recap.js';
 
 const root = document.getElementById('app');
 const TABS = [
@@ -45,7 +46,12 @@ export const App = {
     if (!navigator.onLine) { if (!quiet) toast('Sei offline: sincronizzo appena torna la rete.'); return; }
     const btn = document.querySelector('[data-sync]');
     btn?.classList.add('spin');
-    try { await Sync.syncNow(App.askPass); if (!quiet) toast('Sincronizzato'); App.refresh(); }
+    try {
+      const fileErrors = await Sync.syncNow(App.askPass);
+      if (fileErrors.length) toast(`Dati sincronizzati, ma ${fileErrors.length} file no: ${fileErrors.slice(0, 2).join('; ')}`, 'error');
+      else if (!quiet) toast('Sincronizzato');
+      App.refresh();
+    }
     catch (e) { toast(`Sincronizzazione non riuscita. ${e.message}`, 'error'); }
     finally { document.querySelector('[data-sync]')?.classList.remove('spin'); }
   },
@@ -77,10 +83,13 @@ function unlockView() {
   const bioBtn = h('button', { type: 'button', class: 'btn primary block', 'data-bio': '', onclick: async () => {
     err.textContent = ''; bioBtn.disabled = true;
     let p;
-    try { p = await Bio.passphrase(); }
+    try { p = await Bio.passphrase(bioRec); }
     catch (ex) { err.textContent = ex.name === 'NotAllowedError' ? 'Face ID annullato. Riprova o usa la passphrase.' : ex.message; bioBtn.disabled = false; return; }
     try { await V.unlock(p); afterUnlock(); }
-    catch { await Bio.disable(); bioBox.hidden = true; err.textContent = 'La passphrase è cambiata: sblocca a mano e riattiva Face ID nelle impostazioni.'; pass.focus(); }
+    catch (ex) {
+      if (ex.name !== 'OperationError') { err.textContent = 'Sblocco non riuscito, riprova.'; bioBtn.disabled = false; return; }
+      await Bio.disable(); bioBox.hidden = true; err.textContent = 'La passphrase è cambiata: sblocca a mano e riattiva Face ID nelle impostazioni.'; pass.focus();
+    }
   } }, 'Sblocca con Face ID');
   bioBox.append(bioBtn);
   lockFrame(bioBox, h('form', {
@@ -92,8 +101,10 @@ function unlockView() {
   },
   h('input', { type: 'text', autocomplete: 'username', name: 'username', value: 'ritmo', hidden: true }),
   pass, btn, err));
-  Bio.enabled().then(on => {
-    if (!on) return setTimeout(() => pass.focus(), 50);
+  let bioRec = null;
+  Bio.record().then(rec => {
+    bioRec = rec;
+    if (!rec) return setTimeout(() => pass.focus(), 50);
     bioBox.hidden = false; btn.classList.remove('primary'); bioBtn.focus();
   });
 }
@@ -159,7 +170,7 @@ function afterUnlock(isNew) {
   unsub = V.onChange(onDataChange);
   if (!location.hash) location.hash = '#/oggi';
   renderShell();
-  if (isNew) setTimeout(() => toast('Archivio creato. Imposta il peso in Altro → Impostazioni per le calorie.'), 300);
+  if (isNew) setTimeout(() => openIntro(App), 300);
   App.syncNow({ quiet: true });
 }
 
@@ -207,7 +218,13 @@ async function onDataChange(what) {
 
 // ---------- Blocco automatico ----------
 let hiddenAt = 0, lastActive = Date.now();
-function doLock() { V.lock(); unsub?.(); document.querySelectorAll('.sheet-wrap,.run').forEach(e => e.remove()); App.busy = false; renderLock(); }
+function doLock() {
+  V.lock(); unsub?.();
+  // Ogni schermo aperto sa chiudersi da solo (timer, audio, immagini decifrate): glielo chiedo prima di toglierlo.
+  document.querySelectorAll('.sheet-wrap,.run,.over').forEach(e => { try { e.dispatchEvent(new CustomEvent('ritmo:lock')); } catch { } e.remove(); });
+  document.getElementById('app').inert = false;
+  App.busy = false; renderLock();
+}
 const lockMs = () => (V.isUnlocked() ? (V.settings().autoLockMin || 3) : 3) * 60000;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {

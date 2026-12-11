@@ -3,10 +3,11 @@
 import * as db from './db.js';
 import { KDF_ITER, b64, unb64, deriveKey, encryptJSON, decryptJSON, encryptBytes, decryptBytes, randomBytes, vaultAAD } from './crypto.js';
 
-// schema 2 (v2): library, fantasies e toys. schema 3 (v3): protocols. normalize() crea le collezioni mancanti,
+// schema 2 (v2): library, fantasies e toys. schema 3 (v3): protocols. schema 4 (v5): media, l'elenco dei file
+// di voce e illustrazioni condiviso tra i dispositivi. normalize() crea le collezioni mancanti,
 // così un archivio vecchio si apre senza perdite.
-export const SCHEMA = 3;
-export const COLLS = ['sessions', 'checkins', 'kegel', 'health', 'ideas', 'trophies', 'settings', 'library', 'fantasies', 'toys', 'protocols'];
+export const SCHEMA = 4;
+export const COLLS = ['sessions', 'checkins', 'kegel', 'health', 'ideas', 'trophies', 'settings', 'library', 'fantasies', 'toys', 'protocols', 'media'];
 const LOCAL_AAD = 'ritmo/v1/local';
 
 let key = null, salt = null, iter = KDF_ITER, data = null, keyDate = 0; // keyDate: quando è stata impostata la passphrase attuale
@@ -93,6 +94,8 @@ export function list(coll) {
   return Object.values(data?.[coll] || {}).filter(r => !r.deleted);
 }
 export const getRec = (coll, id) => { const r = data?.[coll]?.[id]; return r && !r.deleted ? r : null; };
+// Anche i record cancellati: servono alla sync dei file per sapere cosa togliere dagli altri dispositivi.
+export const listAll = coll => Object.values(data?.[coll] || {});
 export async function put(coll, rec) {
   data[coll][rec.id] = { ...rec, updatedAt: Date.now() };
   await persist(); emit(coll);
@@ -127,16 +130,32 @@ export async function mergeIn(other) {
 }
 
 // Passa a una chiave diversa (cambio passphrase, o chiave di un altro dispositivo).
+// Atomico: prima ricifro tutto in memoria (archivio, dati locali, voce, illustrazioni), poi scrivo in una sola
+// transazione. Se l'app si chiude a metà o lo spazio finisce, resta tutto com'era con la chiave vecchia.
 export async function rekey(newKey, newSalt, newIter = KDF_ITER, newKeyDate = Date.now()) {
-  const local = await getLocal();
-  // I file della voce personale sono cifrati con la chiave: li leggo con quella vecchia e li ricifro con la nuova.
-  const audio = [];
-  for (const v of local.voice || []) { try { audio.push([v.id, await readAudio(v.id)]); } catch { } }
+  await saving;
+  const rawLocal = await db.get('local');
+  const local = rawLocal && key ? await decryptJSON(key, rawLocal, LOCAL_AAD) : {}; // se non si decifra, mi fermo
+  local.mediaUp = {}; // le copie su GitHub sono cifrate con la chiave vecchia: alla prossima sync le ricarico
+  const entries = [];
+  // Voce e illustrazioni: lette con la chiave vecchia, cifrate con la nuova. Un file mancante si salta, uno illeggibile ferma tutto.
+  for (const [list, prefix, aadOf] of [[local.voice, 'audio:', audioAAD], [local.illus, 'img:', imgAAD]]) {
+    for (const x of list || []) {
+      const e = await db.get(prefix + x.id);
+      if (!e) continue;
+      const bytes = await decryptBytes(key, e, aadOf(x.id));
+      entries.push([prefix + x.id, await encryptBytes(newKey, bytes, aadOf(x.id))]);
+    }
+  }
+  const oldKeyDate = keyDate;
+  keyDate = newKeyDate;
+  let env;
+  try { env = await seal(data, newKey, newSalt, newIter); } finally { keyDate = oldKeyDate; }
+  entries.push(['vault', env], ['local', await encryptJSON(newKey, local, LOCAL_AAD)]);
+  await db.setMany(entries);
   if (key) previous.push({ key, salt: b64(salt), iter });
   key = newKey; salt = newSalt; iter = newIter; keyDate = newKeyDate;
-  await persist();
-  await setLocal(local);
-  for (const [id, bytes] of audio) await writeAudio(id, bytes);
+  emit('saved');
 }
 export async function changePassphrase(newPass) {
   const s = randomBytes(16);
@@ -169,7 +188,7 @@ export async function wipeDevice() {
   lock();
 }
 
-// --- file audio della voce personale: solo su questo dispositivo, cifrati, mai nella sync ---
+// --- file audio della voce personale: cifrati; la sync li copia così come sono (vedi syncMedia) ---
 const audioAAD = id => `ritmo/audio/${id}`;
 export async function writeAudio(id, bytes) {
   await db.set(`audio:${id}`, await encryptBytes(key, bytes, audioAAD(id)));
@@ -181,3 +200,36 @@ async function readAudioWith(k, id) {
 }
 export const readAudio = id => readAudioWith(key, id);
 export const deleteAudio = id => db.del(`audio:${id}`);
+
+// --- illustrazioni delle tecniche: cifrate come la voce ---
+const imgAAD = id => `ritmo/img/${id}`;
+export async function writeImage(id, bytes) {
+  await db.set(`img:${id}`, await encryptBytes(key, bytes, imgAAD(id)));
+}
+export async function readImage(id) {
+  const e = await db.get(`img:${id}`);
+  if (!e) throw new Error('Immagine mancante');
+  return decryptBytes(key, e, imgAAD(id));
+}
+export const deleteImage = id => db.del(`img:${id}`);
+
+// --- copie dei file per la sync: restano cifrate, con i parametri della chiave che le apre ---
+const BLOB = { audio: ['audio:', audioAAD], img: ['img:', imgAAD] };
+const SAFE_ID = /^[a-z0-9-]{1,80}$/;
+export async function exportBlob(kind, id) {
+  const [prefix] = BLOB[kind];
+  const e = await db.get(prefix + id);
+  if (!e) return null;
+  return { app: 'ritmo-media', v: 1, kind, id, kdf: { iter, salt: b64(salt) }, iv: e.iv, ct: b64(e.ct) };
+}
+// Salva la copia scaricata. false se la chiave che la apre non è disponibile (passphrase cambiata altrove):
+// l'altro dispositivo la ricarica con la chiave nuova alla sua prossima sync.
+export async function importBlob(p) {
+  if (!p || p.app !== 'ritmo-media' || !BLOB[p.kind] || !SAFE_ID.test(p.id)) throw new Error('File non valido');
+  const [prefix, aadOf] = BLOB[p.kind];
+  const k = keyFor(p.kdf?.salt, p.kdf?.iter);
+  if (!k) return false;
+  const bytes = await decryptBytes(k, { iv: p.iv, ct: unb64(p.ct) }, aadOf(p.id)); // lancia se alterato
+  await db.set(prefix + p.id, await encryptBytes(key, bytes, aadOf(p.id)));
+  return true;
+}

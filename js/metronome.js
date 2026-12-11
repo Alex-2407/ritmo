@@ -72,3 +72,62 @@ export function createMetronome({ on = true, sound = 'battito', pattern = 'sale'
     destroy() { clearTimeout(st.timer); },
   };
 }
+
+// ---------- Sottofondo ----------
+// 'respiro': fruscio morbido che si gonfia e si sgonfia (4 s dentro, 6 fuori, lo stesso orologio dell'anello).
+// 'penombra': un bordone basso e caldo, appena mosso. 'off': niente. Più presente in salita e nel finale.
+export const AMBIENTS = [['off', 'Nessuno'], ['respiro', 'Respiro'], ['penombra', 'Penombra']];
+const LEVEL_BY_PHASE = { prep: 0.6, riscaldamento: 0.7, crescita: 1, pausa: 0.85, finale: 1.25 };
+
+function brownNoise(ac, sec) {
+  const buf = ac.createBuffer(1, ac.sampleRate * sec, ac.sampleRate), d = buf.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < d.length; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = last * 3.5; }
+  return buf;
+}
+function breathV(t) {
+  const p = (t / 1000) % 10;
+  return p < 4 ? Math.sin((p / 4) * Math.PI / 2) : Math.cos(((p - 4) / 6) * Math.PI / 2);
+}
+
+export function createAmbient(kind = 'off') {
+  const ac = audioCtx();
+  if (!ac || kind === 'off') return { setPhase() { }, destroy() { } };
+  const master = ac.createGain();
+  master.gain.setValueAtTime(0.0001, ac.currentTime);
+  master.gain.exponentialRampToValueAtTime(LEVEL_BY_PHASE.prep, ac.currentTime + 3);
+  master.connect(ac.destination);
+  const sources = [];
+  let timer = 0;
+  if (kind === 'respiro') {
+    const src = ac.createBufferSource(); src.buffer = brownNoise(ac, 4); src.loop = true;
+    const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 600; bp.Q.value = 0.7;
+    const g = ac.createGain(); g.gain.value = 0.02;
+    src.connect(bp).connect(g).connect(master); src.start(); sources.push(src);
+    timer = setInterval(() => {
+      const v = breathV(performance.now());
+      g.gain.setTargetAtTime(0.015 + 0.09 * v, ac.currentTime, 0.12);
+      bp.frequency.setTargetAtTime(420 + 520 * v, ac.currentTime, 0.2);
+    }, 100);
+  } else {
+    for (const [f, vol] of [[55, 0.05], [82.4, 0.03], [110.3, 0.015]]) {
+      const o = ac.createOscillator(), g = ac.createGain(), lfo = ac.createOscillator(), lg = ac.createGain();
+      o.type = 'sine'; o.frequency.value = f; g.gain.value = vol;
+      lfo.frequency.value = 0.05 + f / 4000; lg.gain.value = vol * 0.5;
+      lfo.connect(lg).connect(g.gain); o.connect(g).connect(master);
+      o.start(); lfo.start(); sources.push(o, lfo);
+    }
+    const n = ac.createBufferSource(); n.buffer = brownNoise(ac, 4); n.loop = true;
+    const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 260;
+    const ng = ac.createGain(); ng.gain.value = 0.025;
+    n.connect(lp).connect(ng).connect(master); n.start(); sources.push(n);
+  }
+  return {
+    setPhase(phase) { master.gain.setTargetAtTime(LEVEL_BY_PHASE[phase] ?? 0.7, ac.currentTime, 1.2); },
+    destroy() {
+      clearInterval(timer);
+      master.gain.setTargetAtTime(0.0001, ac.currentTime, 0.5);
+      setTimeout(() => { sources.forEach(s => { try { s.stop(); } catch { } }); master.disconnect(); }, 2500);
+    },
+  };
+}

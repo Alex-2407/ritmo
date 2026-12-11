@@ -1,6 +1,6 @@
 // Riepilogo della settimana a "storie": schede a tutto schermo che scorrono da sole.
 // Tocco a destra = avanti, a sinistra = indietro, tieni premuto = pausa.
-import { h, clear, dayKey, startOfWeek, addDays, fmtDay, fmtTime, fmtNum, round1 } from './util.js';
+import { h, clear, dayKey, startOfWeek, addDays, fmtDay, fmtTime, fmtNum, round1, modal } from './util.js';
 import { bestFactors, restAnalysis, suggestPair, protocolById } from './algo.js';
 import { techById, suggestableTechIds, TECHNIQUES } from './techniques.js';
 
@@ -103,11 +103,20 @@ export function openRecap(App, { runGuided } = {}) {
   slides.push({ tone: 'candle', last: true, els: [h('p', { class: 'k' }, 'La prossima volta'), h('h2', null, sug.name),
     h('p', null, `${tech && !App.discreet() ? `Con ${tech.nome.toLowerCase()}. ` : ''}${sug.warmup} minuti di riscaldamento, ${sug.cycles} stop.`)] });
 
+  return playStories(App, slides, { label: 'Riepilogo della settimana', start: sl => sl.last && runGuided ? { label: 'Inizia', fn: () => runGuided(App, sug, tech) } : null });
+}
+
+// Storie a tutto schermo. slides: [{ tone, els, count?, last?, cta? }]. start(slide) può dare il pulsante finale.
+export function playStories(App, slides, { label = 'Storie', start } = {}) {
   let i = 0, t0 = 0, paused = false, elapsed = 0, raf = 0, holdAt = 0;
   const bars = h('div', { class: 'bars' }, slides.map(() => h('i', null, h('b'))));
-  const stage = h('div');
+  // Ogni scheda nuova viene letta dagli screen reader.
+  const stage = h('div', { 'aria-live': 'polite' });
   const cta = h('div', { class: 'cta' });
-  const close = () => { cancelAnimationFrame(raf); document.removeEventListener('keydown', onKey); App.busy = false; el.remove(); };
+  let release = () => { }, closed = false;
+  const close = () => { if (closed) return; closed = true; cancelAnimationFrame(raf); document.removeEventListener('keydown', onKey); el.remove(); release(); };
+  const pauseBtn = h('button', { class: 'icon-btn pause', 'aria-pressed': 'false', 'aria-label': 'Pausa', onclick: () => togglePause() }, '❚❚');
+  const togglePause = (v = !paused) => { paused = v; pauseBtn.setAttribute('aria-pressed', String(paused)); pauseBtn.textContent = paused ? '▶' : '❚❚'; pauseBtn.setAttribute('aria-label', paused ? 'Riprendi' : 'Pausa'); };
   const show = n => {
     i = Math.max(0, Math.min(slides.length - 1, n)); elapsed = 0; t0 = performance.now();
     const sl = slides[i];
@@ -116,7 +125,8 @@ export function openRecap(App, { runGuided } = {}) {
     sl.count?.forEach(b => b.count());
     [...bars.children].forEach((b, k) => { b.classList.toggle('done', k < i); b.firstChild.style.width = k < i ? '100%' : '0'; });
     clear(cta);
-    if (sl.last && runGuided) cta.append(h('button', { class: 'btn primary block', onclick: () => { close(); runGuided(App, sug, tech); } }, 'Inizia'));
+    const action = sl.cta || start?.(sl);
+    if (action) cta.append(h('button', { class: 'btn primary block', onclick: () => { close(); action.fn(); } }, action.label));
     else if (sl.last) cta.append(h('button', { class: 'btn primary block', onclick: close }, 'Chiudi'));
   };
   const frame = now => {
@@ -132,15 +142,33 @@ export function openRecap(App, { runGuided } = {}) {
     onpointerup: () => { paused = false; if (performance.now() - holdAt < 250) show(i + dir); },
     onpointerleave: () => { paused = false; },
     onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); show(i + dir); } } });
-  const onKey = e => { if (e.key === 'Escape') close(); if (e.key === 'ArrowRight') show(i + 1); if (e.key === 'ArrowLeft') show(i - 1); };
-  const el = h('div', { class: 'over story', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Riepilogo della settimana' },
+  // Frecce: scheda avanti e indietro. Spazio o K: pausa (lo scorrimento automatico si ferma anche dalla tastiera).
+  const onKey = e => {
+    if (e.key === 'ArrowRight') show(i + 1);
+    else if (e.key === 'ArrowLeft') show(i - 1);
+    else if ((e.key === ' ' && !e.target.closest?.('button')) || e.key === 'k' || e.key === 'K') { e.preventDefault(); togglePause(); }
+  };
+  const el = h('div', { class: 'over story', role: 'dialog', 'aria-modal': 'true', 'aria-label': label },
     h('div', { class: 'aura', 'aria-hidden': 'true' }, h('i', { class: 'a1' }), h('i', { class: 'a2' }), h('i', { class: 'a3' })),
     bars, stage, h('div', { class: 'tapzones' }, zone(-1), zone(1)), cta,
-    h('button', { class: 'icon-btn close', 'aria-label': 'Chiudi', onclick: close }, '×'));
-  App.busy = true;
+    h('div', { class: 'story-tools' }, pauseBtn, h('button', { class: 'icon-btn', 'aria-label': 'Chiudi', onclick: close }, '×')));
   document.body.append(el);
   document.addEventListener('keydown', onKey);
+  release = modal(el, { onEscape: close, onLock: close, focus: pauseBtn });
   show(0);
   raf = requestAnimationFrame(frame);
   return { close, count: slides.length };
+}
+
+// Introduzione al primo avvio (e da Impostazioni → Profilo).
+export function openIntro(App) {
+  const p = (k, t, d) => [h('p', { class: 'k' }, k), h('h2', null, t), h('p', null, d)];
+  return playStories(App, [
+    { tone: 'wine', els: p('Benvenuto in Ritmo', 'Il diario del tuo piacere', 'Registri le sessioni, l\'app impara cosa ti fa venire più forte e te lo ripropone. Più la usi, più ti conosce.') },
+    { tone: 'rose', els: p('Edging guidato', 'Ti porto al limite, poi ti fermo', 'Scegli un protocollo e una tecnica. Battito, voce e luce ti dicono quando salire, quando mollare tutto e quando ripartire. Alla fine vieni come non ti succede da solo.') },
+    { tone: 'candle', els: p('Senza guardare', 'Tocca in alto, tocca in basso', 'In sessione la metà alta dello schermo sale di un livello, la metà bassa scende. Tieni premuto se stai per venire: ti fermo subito.') },
+    { tone: 'moon', els: p('Solo tuo', 'Cifrato, sempre', 'Tutto resta cifrato con la tua passphrase, anche voce e illustrazioni. Su GitHub, se vuoi, va solo un file illeggibile.') },
+    { tone: 'candle', last: true, els: p('Per iniziare', 'Tre ritocchi', 'Il peso per le calorie, Face ID per aprire col volto, la voce personale se ce l\'hai. Li trovi in Altro → Impostazioni.'),
+      cta: { label: 'Vai alle impostazioni', fn: () => App.go('altro/sicurezza') } },
+  ], { label: 'Introduzione' });
 }

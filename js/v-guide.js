@@ -1,12 +1,13 @@
-import { h, clear, uid, toast, sheet, chips, field, confirmSheet, safeUrl, round1, fmtNum } from './util.js';
+import { h, clear, uid, toast, sheet, chips, field, confirmSheet, safeUrl, round1, fmtNum, modal, stayAwake } from './util.js';
 import { suggestProtocol, suggestPair, pairArms, techStats, protocolById, restAnalysis, kegelLevel, kegelSteps, KEGEL_LEVELS, personalThresholds, surprise, bounded } from './algo.js';
 import { TECHNIQUES, GUIDED_TECHS, CATEGORIE, LIVELLI, techById, suggestableTechIds } from './techniques.js';
 import { icon } from './icons.js';
 import { openSessionForm } from './v-log.js';
 import { createRing } from './ring.js';
 import { createPlayer, unlockAudio } from './cues.js';
-import { createMetronome } from './metronome.js';
+import { createMetronome, createAmbient } from './metronome.js';
 import { afterglow } from './v-glow.js';
+import { illusUrl } from './illus.js';
 
 const TEXT = {
   prep: 'Porta chiusa, telefono muto, lubrificante a portata di mano. Spogliati, mettiti comodo e fai tre respiri lenti con la pancia.',
@@ -22,9 +23,6 @@ const EXTRA = {
 const fmtClock = ms => { const t = Math.floor(ms / 1000); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 const LONG_PRESS_MS = 550;
 
-async function keepAwake() {
-  try { return await navigator.wakeLock?.request('screen'); } catch { return null; }
-}
 const buzz = p => { try { navigator.vibrate?.(p); } catch { } };
 
 // extras: { toyIds, libraryIds } da "Sorprendimi", passati al form alla fine.
@@ -34,8 +32,8 @@ function runGuided(App, proto, tech = null, extras = {}) {
   const settings = App.V.settings();
   const { peak: PEAK, resume: RESUME } = personalThresholds(ctx.guided, settings.threshold || 'auto');
   const st = { phase: 'prep', level: 1, cycles: 0, start: Date.now(), phaseStart: Date.now(), peaks: [], climbStart: null, climbSec: null, accident: false, warned: false };
-  let wake = null; keepAwake().then(w => { wake = w; });
-  let player = null, closed = false;
+  const releaseWake = stayAwake();
+  let player = null, closed = false, releaseModal = () => { };
   let pending = null;
   createPlayer(settings.cues || 'suoni').then(p => {
     if (closed) return p.destroy();
@@ -50,7 +48,7 @@ function runGuided(App, proto, tech = null, extras = {}) {
   const beatEl = h('i', { class: 'beat' });
   const aura = h('div', { class: 'aura', 'aria-hidden': 'true' }, h('i', { class: 'a1' }), h('i', { class: 'a2' }), h('i', { class: 'a3' }), beatEl);
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const metroBtn = h('button', { class: 'metro', 'aria-pressed': String(settings.metroOn !== false), 'aria-label': 'Metronomo', onclick: () => {
+  const metroBtn = h('button', { class: 'metro', 'aria-pressed': String(settings.metroOn !== false), title: 'Metronomo', onclick: () => {
     const on = metro.toggle(); metroBtn.setAttribute('aria-pressed', String(on)); drawMetro();
   } }, h('i'), h('span'));
   const drawMetro = () => { metroBtn.lastChild.textContent = metro.on && metro.bpm ? `${metro.bpm} bpm` : metro.on ? 'ritmo' : 'ritmo spento'; };
@@ -63,6 +61,7 @@ function runGuided(App, proto, tech = null, extras = {}) {
         { duration: Math.min(700, 60000 / bpm * .9), easing: 'ease-out' });
     },
   });
+  const amb = createAmbient(settings.ambient || 'off');
   const dimBtn = h('button', { class: 'metro', 'aria-pressed': String(!!settings.dimRun), 'aria-label': 'Luce bassa', onclick: () => {
     const on = el.classList.toggle('dim'); dimBtn.setAttribute('aria-pressed', String(on));
   } }, h('i'), h('span', null, 'luce'));
@@ -75,7 +74,10 @@ function runGuided(App, proto, tech = null, extras = {}) {
   const hint = h('p', { class: 'tap-hint small faint', hidden: true }, 'Tocca in alto per salire, in basso per scendere. Tieni premuto se stai per venire.');
   const controls = h('div', { class: 'controls' });
   const title = App.say(`Edging ${proto.name.toLowerCase()}`, proto.name) + (tech ? ` con ${tech.nome.toLowerCase()}` : '');
-  const center = h('div', { class: 'run-center', 'aria-live': 'polite' }, name, ring.el, text, extra, tech ? h('button', { class: 'link small', style: 'min-height:32px;padding:0', onclick: () => techSheet(App, tech, { onUse: false }) }, `Passi: ${tech.nome.toLowerCase()}`) : null, cyclesEl, hint);
+  const thumb = h('span', { class: 'thumb', hidden: true });
+  let thumbUrl = null;
+  if (tech) illusUrl(tech.id).then(u => { if (!u) return; if (closed) return URL.revokeObjectURL(u); thumbUrl = u; thumb.append(h('img', { src: u, alt: '' })); thumb.hidden = false; });
+  const center = h('div', { class: 'run-center', 'aria-live': 'polite' }, name, ring.el, text, extra, tech ? h('button', { class: 'link small passi', style: 'min-height:32px;padding:0', onclick: () => techSheet(App, tech, { onUse: false }) }, thumb, `Passi: ${tech.nome.toLowerCase()}`) : null, cyclesEl, hint);
   const el = h('div', { class: `run ${settings.dimRun ? 'dim' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': `Sessione guidata ${proto.name}` },
     aura,
     h('div', { class: 'run-top' },
@@ -138,13 +140,16 @@ function runGuided(App, proto, tech = null, extras = {}) {
     buzz(60);
     if (st.phase === 'crescita') setLevel(PEAK);
   }
+  // Frecce e spazio comandano il livello solo se non c'è un pannello sopra; lo spazio su un pulsante lo preme e basta.
   function onKey(e) {
-    if (!active() || e.target.closest?.('input,textarea,select')) return;
+    if (!active() || e.target.closest?.('input,textarea,select') || document.querySelector('.sheet-wrap:not(.out)')) return;
+    if (e.key === ' ' && e.target.closest?.('button,a')) return;
     if (e.key === 'ArrowUp') { e.preventDefault(); setLevel(st.level + 1); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); setLevel(st.level - 1); }
     else if (e.key === ' ') { e.preventDefault(); nearEdge(); }
   }
   document.addEventListener('keydown', onKey);
+  releaseModal = modal(el, { onEscape: () => stop(), onLock: () => cleanup() });
 
   function pad() {
     return h('div', { class: 'lv-pad', role: 'group', 'aria-label': 'Livello di eccitazione da 1 a 10' },
@@ -160,7 +165,7 @@ function runGuided(App, proto, tech = null, extras = {}) {
     const prev = st.phase;
     st.phase = phase; st.phaseStart = Date.now();
     el.dataset.phase = phase;
-    metro.setPhase(phase, st.level); drawMetro();
+    metro.setPhase(phase, st.level); drawMetro(); amb.setPhase(phase);
     // La pausa respira in fase con la scritta "inspira/espira" dell'anello (stesso orologio, ciclo di 10 s).
     if (phase === 'pausa') el.style.setProperty('--breath-delay', `${-(performance.now() % 10000) / 1000}s`);
     heat(phase === 'crescita' ? (st.level - 1) / Math.max(1, PEAK - 1) : phase === 'finale' ? 1 : phase === 'pausa' ? 0.4 : 0.2);
@@ -212,12 +217,14 @@ function runGuided(App, proto, tech = null, extras = {}) {
     }
   }
   function cleanup() {
-    clearInterval(tick); clearTimeout(pressTimer); ring.destroy(); metro.destroy(); wake?.release?.();
+    if (closed) return;
+    clearInterval(tick); clearTimeout(pressTimer); ring.destroy(); metro.destroy(); amb.destroy(); releaseWake();
+    if (thumbUrl) URL.revokeObjectURL(thumbUrl);
     document.removeEventListener('keydown', onKey);
     closed = true;
     // Lascia finire la clip di chiusura prima di liberare l'audio.
     player?.release();
-    App.busy = false; el.remove();
+    App.busy = false; el.remove(); releaseModal();
   }
   function finish() {
     const mins = Math.max(1, Math.round((Date.now() - st.start) / 60000));
@@ -241,21 +248,23 @@ function runKegel(App, level) {
   const total = steps.reduce((a, s) => a + s.sec, 0);
   let i = 0, left = steps[0].sec, paused = false, elapsed = 0;
   App.busy = true;
-  let wake = null; keepAwake().then(w => { wake = w; });
+  const releaseWake = stayAwake();
+  let releaseModal = () => { }, done = false;
   const dot = h('div', { class: 'kegel-dot' }, h('b'));
   const label = h('div', { class: 'phase-name', style: 'font-size:clamp(2.6rem,12vw,4.4rem)' });
   const info = h('p', { class: 'phase-text' });
   const bar = h('div', { class: 'bar' }, h('i', { style: 'width:0' }));
   const pauseBtn = h('button', { class: 'btn block', onclick: () => { paused = !paused; pauseBtn.textContent = paused ? 'Riprendi' : 'Pausa'; } }, 'Pausa');
-  const el = h('div', { class: 'run', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Allenamento Kegel' },
-    h('div', { class: 'run-top' }, h('span', { class: 'who' }, `Kegel, livello ${level.lvl}`), h('span'), h('button', { class: 'btn ghost small', onclick: () => { cleanup(); } }, 'Esci')),
+  const el = h('div', { class: 'run kegel', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Allenamento Kegel' },
+    h('div', { class: 'aura', 'aria-hidden': 'true' }, h('i', { class: 'a1' }), h('i', { class: 'a2' }), h('i', { class: 'a3' })),
+    h('div', { class: 'run-top' }, h('span', { class: 'who' }, `Kegel, livello ${level.lvl}`), h('button', { class: 'btn ghost small', onclick: () => { cleanup(); } }, 'Esci')),
     h('div', { class: 'run-center', 'aria-live': 'polite' }, label, dot, info, bar),
     h('div', { class: 'controls' }, pauseBtn));
   document.body.append(el);
   const draw = () => {
     const s = steps[i];
     label.textContent = s.label;
-    dot.dataset.k = s.kind;
+    dot.dataset.k = s.kind; el.dataset.k = s.kind;
     dot.querySelector('b').textContent = left;
     info.textContent = s.rev ? `Reverse ${s.rev} di 5` : s.quick ? `Serie ${s.set}, contrazioni rapide` : s.kind === 'rest' ? 'Recupera' : `Serie ${s.set} di ${level.sets}, ripetizione ${s.rep} di ${level.reps}`;
     bar.firstChild.style.width = `${(elapsed / total) * 100}%`;
@@ -275,7 +284,8 @@ function runKegel(App, level) {
     }
     draw();
   }, 1000);
-  function cleanup() { clearInterval(timer); wake?.release?.(); App.busy = false; el.remove(); }
+  function cleanup() { if (done) return; done = true; clearInterval(timer); releaseWake(); App.busy = false; el.remove(); releaseModal(); }
+  releaseModal = modal(el, { onEscape: cleanup, onLock: cleanup });
   draw();
 }
 
@@ -283,7 +293,9 @@ function runKegel(App, level) {
 export function techSheet(App, t, { onUse } = {}) {
   const ctx = App.ctx();
   const st = techStats(ctx.sessions, [t])[0];
-  const close = sheet(t.nome, h('div', { class: 'stack' },
+  const fig = h('figure', { class: 'illus', hidden: true });
+  let url = null;
+  const close = sheet(t.nome, h('div', { class: 'stack' }, fig,
     h('div', { class: 'row' },
       h('span', { class: 'tag red' }, LIVELLI[t.livello]),
       h('span', { class: 'tag' }, CATEGORIE.find(c => c.id === t.categoria)?.label),
@@ -293,7 +305,12 @@ export function techSheet(App, t, { onUse } = {}) {
     t.sicurezza ? h('div', { class: 'safety', role: 'note' }, h('strong', null, 'Sicurezza'), h('p', null, t.sicurezza)) : null,
     h('p', { class: 'small faint' }, st.n ? `Usata ${st.n} ${st.n === 1 ? 'volta' : 'volte'}, orgasmo medio ${fmtNum(round1(st.mean))}.` : 'Non l\'hai ancora usata in una sessione.'),
     t.guidata && onUse !== false ? h('button', { class: 'btn primary block', onclick: () => { close(); (onUse || (() => pickProtocol(App, t)))(); } }, 'Usala in un edging guidato') : null,
-  ), { wide: true });
+  ), { wide: true, onClose: () => { if (url) URL.revokeObjectURL(url); url = 'closed'; } });
+  illusUrl(t.id).then(u => {
+    if (!u) return;
+    if (url === 'closed') return URL.revokeObjectURL(u);
+    url = u; fig.append(h('img', { src: u, alt: `Illustrazione: ${t.nome}` })); fig.hidden = false;
+  });
   return close;
 }
 

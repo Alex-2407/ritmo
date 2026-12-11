@@ -110,7 +110,10 @@ export function sheet(title, body, { onClose, wide } = {}) {
   const wrap = h('div', { class: 'sheet-wrap', onclick: e => { if (e.target === wrap) close(); } }, panel);
   document.body.append(wrap);
   document.addEventListener('keydown', onKey);
-  setTimeout(() => panel.querySelector('input,select,textarea,button:not(.icon-btn)')?.focus(), 30);
+  // Al blocco dell'archivio il pannello sparisce: libero comunque quello che teneva (es. immagini decifrate).
+  wrap.addEventListener('ritmo:lock', () => { document.removeEventListener('keydown', onKey); onClose?.(); }, { once: true });
+  // Primo campo a fuoco, ma solo se intanto non hai già scelto tu dove scrivere.
+  setTimeout(() => { if (!panel.contains(document.activeElement)) panel.querySelector('input,select,textarea,button:not(.icon-btn)')?.focus(); }, 30);
   return close;
 }
 
@@ -219,4 +222,38 @@ export function transition(fn) {
 
 export function field(label, control, hint) {
   return h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), control, hint ? h('span', { class: 'hint' }, hint) : null);
+}
+
+// Schermo a tutto campo (sessione, Kegel, diario a gesti, storie): il resto dell'app diventa inerte,
+// il fuoco entra nello schermo e torna dov'era alla chiusura, Escape chiude (se non c'è un pannello sopra).
+// onLock: chiamata se l'archivio si blocca mentre lo schermo è aperto. Restituisce la funzione da chiamare alla chiusura.
+export function modal(el, { onEscape, onLock, focus } = {}) {
+  const prev = document.activeElement;
+  const app = document.getElementById('app');
+  if (app) app.inert = true;
+  const onKey = e => {
+    if (e.key !== 'Escape' || document.querySelector('.sheet-wrap:not(.out)')) return;
+    e.preventDefault(); onEscape?.();
+  };
+  document.addEventListener('keydown', onKey);
+  if (onLock) el.addEventListener('ritmo:lock', onLock, { once: true });
+  setTimeout(() => { if (el.isConnected) (focus || el.querySelector('button,[tabindex="0"]'))?.focus?.(); }, 60);
+  return () => {
+    document.removeEventListener('keydown', onKey);
+    if (app && !document.querySelector('.run, .over')) app.inert = false;
+    if (prev?.isConnected && !document.querySelector('.run, .over')) prev.focus?.();
+  };
+}
+
+// Schermo acceso durante sessione e Kegel. Se il sistema lo spegne (app in background) lo richiedo al ritorno;
+// se intanto la sessione è finita, lo rilascio subito.
+export function stayAwake() {
+  let lock = null, on = true;
+  const get = async () => {
+    try { const l = await navigator.wakeLock?.request('screen'); if (on) lock = l; else l?.release?.(); } catch { }
+  };
+  const onVis = () => { if (on && document.visibilityState === 'visible') get(); };
+  get();
+  document.addEventListener('visibilitychange', onVis);
+  return () => { on = false; document.removeEventListener('visibilitychange', onVis); lock?.release?.(); lock = null; };
 }
