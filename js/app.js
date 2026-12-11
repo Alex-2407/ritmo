@@ -10,6 +10,7 @@ import { renderGuide } from './v-guide.js';
 import { renderStats } from './v-stats.js';
 import { renderMore } from './v-more.js';
 import { openIntro } from './v-recap.js';
+import { setHaptics } from './haptics.js';
 
 const root = document.getElementById('app');
 const TABS = [
@@ -174,6 +175,7 @@ let unsub = null;
 function afterUnlock(isNew) {
   unsub?.();
   unsub = V.onChange(onDataChange);
+  setHaptics(V.settings().haptics);
   if (!location.hash) location.hash = '#/oggi';
   renderShell();
   if (isNew) setTimeout(() => openIntro(App), 300);
@@ -217,6 +219,7 @@ function pullIfStale(ms) {
 }
 setInterval(() => pullIfStale(2 * 60000), 30000);
 async function onDataChange(what) {
+  if (what === 'merge' || what === 'settings') setHaptics(V.settings().haptics); // anche se cambiata su un altro dispositivo
   if (['saved', 'lock', 'unlock', 'trophies'].includes(what) || evaluating) return;
   evaluating = true;
   try {

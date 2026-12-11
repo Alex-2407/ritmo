@@ -1,3 +1,4 @@
+import { haptic } from './haptics.js';
 import { h, clear, uid, sheet, scale, chips, field, toast, fmtDay, fmtTime, dayKey, localInputValue, confirmSheet } from './util.js';
 import { kcal, protocolById, quickDefaults } from './algo.js';
 import { TECHNIQUES, techById } from './techniques.js';
@@ -29,10 +30,10 @@ export function pickChips(options, selected = [], { empty, filterAt = 10 } = {})
 
 function seg(options, value, onChange) {
   const wrap = h('div', { class: 'seg', role: 'group' });
-  const draw = () => {
-    clear(wrap);
-    for (const [v, label] of options) wrap.append(h('button', { type: 'button', 'aria-pressed': String(v === value), onclick: () => { value = v; draw(); onChange?.(v); } }, label));
-  };
+  // Stessi pulsanti, cambia solo aria-pressed (vedi field() in util.js per il problema su iOS).
+  const btns = options.map(([v, label]) => h('button', { type: 'button', onclick: () => { value = v; draw(); haptic('tap'); onChange?.(v); } }, label));
+  const draw = () => btns.forEach((b, i) => b.setAttribute('aria-pressed', String(options[i][0] === value)));
+  wrap.append(...btns);
   draw();
   wrap.get = () => value;
   return wrap;
@@ -175,5 +176,8 @@ export async function quickLog(App) {
     intensity: d.intensity, satisfaction: d.satisfaction, edgeCycles: 0, stimuli: [], notes: '', quick: true,
   });
   App.refresh();
-  toast(d.n ? `Salvata: ${d.durationMin} min, orgasmo da ${d.intensity}` : 'Salvata con valori standard', '', { label: 'Completa', fn: () => openSessionForm(App, rec) });
+  // Tocco per sbaglio: "Annulla" la toglie subito. "Completa" apre il modulo per aggiungere i dettagli.
+  toast(d.n ? `Salvata: ${d.durationMin} min, orgasmo da ${d.intensity}` : 'Salvata con valori standard', '', [
+    { label: 'Annulla', fn: async () => { await App.V.remove('sessions', rec.id); App.refresh(); toast('Annullata: non è stata registrata'); } },
+    { label: 'Completa', fn: () => openSessionForm(App, App.V.getRec('sessions', rec.id) || rec) }]);
 }

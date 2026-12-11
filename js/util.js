@@ -1,4 +1,5 @@
 // Piccole utilità DOM e formattazione. Tutto il testo utente passa da text node: niente innerHTML con dati.
+import { haptic } from './haptics.js';
 
 export function h(tag, attrs, ...children) {
   const el = tag === 'svg' || attrs?.svg ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
@@ -62,13 +63,19 @@ export function localInputValue(d = new Date()) {
 // action: { label, fn } facoltativa: il toast diventa toccabile e resta più a lungo.
 export function toast(msg, kind = '', action = null) {
   const host = document.getElementById('toasts');
+  // Vibrazione: conferma breve per i salvataggi, più lunga per errori e trofei.
+  if (kind === 'error') haptic('error');
+  else if (kind === 'trophy') haptic('done');
+  else if (/salvat|registrat|aggiornat|aggiunt|annullat/i.test(msg)) haptic('save');
   // Trofei: una sola notifica che si aggiorna, invece di una pila.
   if (kind === 'trophy') return trophyToast(host, msg);
-  const t = h('div', { class: `toast ${kind} ${action ? 'has-action' : ''}`, role: 'status' }, msg,
-    action ? h('button', { class: 'toast-action', onclick: () => { t.remove(); action.fn(); } }, action.label) : null);
+  // action: un'azione { label, fn } o un elenco (es. Annulla e Completa).
+  const actions = [action].flat().filter(Boolean);
+  const t = h('div', { class: `toast ${kind} ${actions.length ? 'has-action' : ''}`, role: 'status' }, msg,
+    ...actions.map(a => h('button', { class: 'toast-action', onclick: () => { t.remove(); a.fn(); } }, a.label)));
   host.append(t);
   while (host.children.length > 3) host.firstChild.remove();
-  const ms = action ? 6000 : 2600;
+  const ms = actions.length ? 7000 : 2600;
   setTimeout(() => t.classList.add('out'), ms);
   setTimeout(() => t.remove(), ms + 500);
 }
@@ -147,18 +154,16 @@ export function scale(name, value, { min = 1, max = 10, onChange } = {}) {
 export function chips(options, selected = [], { multi = true, onChange } = {}) {
   const sel = new Set(selected);
   const wrap = h('div', { class: 'chips' });
-  const render = () => {
-    clear(wrap);
-    for (const o of options) {
+  // I pulsanti restano gli stessi, cambia solo lo stato: il tocco non finisce su un elemento appena tolto.
+  const btns = options.map(o => h('button', {
+    type: 'button', class: 'chip', onclick: () => {
       const on = sel.has(o);
-      wrap.append(h('button', {
-        type: 'button', class: 'chip', 'aria-pressed': String(on), onclick: () => {
-          if (multi) { on ? sel.delete(o) : sel.add(o); } else { sel.clear(); if (!on) sel.add(o); }
-          render(); onChange?.([...sel]);
-        }
-      }, o));
+      if (multi) { on ? sel.delete(o) : sel.add(o); } else { sel.clear(); if (!on) sel.add(o); }
+      render(); onChange?.([...sel]);
     }
-  };
+  }, o));
+  const render = () => btns.forEach((b, i) => b.setAttribute('aria-pressed', String(sel.has(options[i]))));
+  wrap.append(...btns);
   render();
   wrap.get = () => [...sel];
   return wrap;
@@ -220,8 +225,14 @@ export function transition(fn) {
   document.startViewTransition(fn);
 }
 
+// <label> solo attorno a un campo vero (input, select, textarea). Attorno a un gruppo di pulsanti no: su iOS il tocco
+// su un'opzione veniva girato dalla label al primo pulsante, e la scelta tornava indietro.
+let fieldSeq = 0;
 export function field(label, control, hint) {
-  return h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), control, hint ? h('span', { class: 'hint' }, hint) : null);
+  const native = control?.matches?.('input,select,textarea');
+  const cap = h('span', { class: 'field-label', id: `fl-${++fieldSeq}` }, label);
+  if (!native && control?.setAttribute) control.setAttribute('aria-labelledby', cap.id);
+  return h(native ? 'label' : 'div', { class: 'field' }, cap, control, hint ? h('span', { class: 'hint' }, hint) : null);
 }
 
 // Schermo a tutto campo (sessione, Kegel, diario a gesti, storie): il resto dell'app diventa inerte,

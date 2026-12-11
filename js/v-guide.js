@@ -8,6 +8,7 @@ import { createPlayer, unlockAudio } from './cues.js';
 import { createMetronome, createAmbient } from './metronome.js';
 import { afterglow } from './v-glow.js';
 import { illusUrl } from './illus.js';
+import { haptic } from './haptics.js';
 
 const TEXT = {
   prep: 'Porta chiusa, telefono muto, lubrificante a portata di mano. Spogliati, mettiti comodo e fai tre respiri lenti con la pancia.',
@@ -23,7 +24,7 @@ const EXTRA = {
 const fmtClock = ms => { const t = Math.floor(ms / 1000); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 const LONG_PRESS_MS = 550;
 
-const buzz = p => { try { navigator.vibrate?.(p); } catch { } };
+const buzz = kind => haptic(kind); // vedi haptics.js: su iPhone un tic, su Android lo schema completo
 
 // extras: { toyIds, libraryIds } da "Sorprendimi", passati al form alla fine.
 function runGuided(App, proto, tech = null, extras = {}) {
@@ -104,7 +105,7 @@ function runGuided(App, proto, tech = null, extras = {}) {
     v = Math.max(1, Math.min(10, v));
     const up = v > st.level;
     st.level = v;
-    buzz(v >= PEAK ? 30 : 8);
+    buzz(v >= PEAK ? 'near' : 'tap');
     controls.querySelectorAll('.lv-pad button').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.v) === v)));
     ring.set({ level: v, label: v });
     metro.setLevel(v);
@@ -137,7 +138,7 @@ function runGuided(App, proto, tech = null, extras = {}) {
   ['pointercancel', 'pointerleave'].forEach(ev => center.addEventListener(ev, () => clearTimeout(pressTimer)));
   center.addEventListener('contextmenu', e => { if (active()) e.preventDefault(); });
   function nearEdge() {
-    buzz(60);
+    buzz('near');
     if (st.phase === 'crescita') setLevel(PEAK);
   }
   // Frecce e spazio comandano il livello solo se non c'è un pannello sopra; lo spazio su un pulsante lo preme e basta.
@@ -194,10 +195,10 @@ function runGuided(App, proto, tech = null, extras = {}) {
       controls.append(pad(), h('div', { class: 'row between' },
         accidentBtn(),
         h('button', { class: 'link', onclick: () => go('finale') }, 'Vai al finale')));
-      cue(prev === 'pausa' ? 'riparti' : 'crescita');
+      cue(prev === 'pausa' ? 'riparti' : 'crescita'); buzz('phase');
     } else if (phase === 'pausa') {
       name.textContent = 'Fermati';
-      buzz([120, 80, 120]);
+      buzz('stop');
       ring.set({ mode: 'cool', level: st.level, label: st.level, caption: 'inspira' });
       controls.append(pad(), h('div', { class: 'row between' }, accidentBtn(), h('span')));
       cue('fermati');
@@ -206,7 +207,7 @@ function runGuided(App, proto, tech = null, extras = {}) {
       setTimeout(() => { if (st.phase === 'pausa' && st.phaseStart === at && player?.mode === 'personale') cue('pausa'); }, 2500);
     } else if (phase === 'finale') {
       name.textContent = App.say('Vieni', 'Finale');
-      buzz([60, 40, 60, 40, 200]);
+      buzz('done');
       ring.set({ mode: 'final', label: '', caption: '' });
       controls.append(h('button', { class: 'btn primary block', onclick: () => {
         cue('fine'); metro.toggle(false);
@@ -277,10 +278,11 @@ function runKegel(App, level) {
       if (i >= steps.length) {
         cleanup();
         await App.V.put('kegel', { id: uid(), date: new Date().toISOString(), level: level.lvl, durationSec: total });
-        toast('Allenamento Kegel registrato'); App.refresh();
+        toast('Allenamento Kegel registrato'); App.refresh(); // il toast vibra già
         return;
       }
       left = steps[i].sec;
+      buzz(steps[i].kind === 'rest' ? 'phase' : 'tap'); // cambio: stringi, rilascia, recupera
     }
     draw();
   }, 1000);

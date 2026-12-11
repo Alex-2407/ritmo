@@ -8,6 +8,7 @@ import { CUE_MODES, EVENTS, createPlayer, unlockAudio, importVoiceFiles, listVoi
 import { personalThresholds, erectionTrend } from './algo.js';
 import { METRO_PATTERNS, METRO_SOUNDS, METRO_BASE, AMBIENTS } from './metronome.js';
 import { openIntro } from './v-recap.js';
+import { setHaptics } from './haptics.js';
 import * as Bio from './bio.js';
 import { importIllus, listIllus, removeIllus, illusUrl } from './illus.js';
 import { TECHNIQUES } from './techniques.js';
@@ -278,6 +279,7 @@ async function sicurezza(main, App) {
 
   const weight = h('input', { type: 'number', min: 30, max: 250, step: 0.1, inputmode: 'decimal', value: st.weightKg ?? '' });
   const lockMin = seg([[1, '1 min'], [3, '3 min'], [5, '5 min'], [15, '15 min']], st.autoLockMin || 3);
+  const vibra = toggle('Vibrazione', st.haptics !== false, 'Un tocco leggero quando salvi o scegli, uno forte allo stop, impulsi ai cambi di fase. Su iPhone serve iOS 18; i cambi che arrivano da soli (fine pausa, Kegel) possono non vibrare.');
   const discreet = toggle('Modalità discreta', !!st.discreet, 'Nelle schermate che si vedono appena apri l\'app i titoli espliciti diventano neutri. Utile se qualcuno ti guarda lo schermo.');
   const owner = h('input', { type: 'text', value: sync.owner, autocapitalize: 'off' });
   const repo = h('input', { type: 'text', value: sync.repo, autocapitalize: 'off' });
@@ -302,9 +304,9 @@ async function sicurezza(main, App) {
     h('section', { class: 'panel stack' }, h('h2', null, 'Profilo'),
       field('Peso (kg)', weight, 'Serve solo per stimare le calorie bruciate.'),
       field('Blocco automatico dopo', lockMin),
-      discreet,
+      discreet, vibra,
       h('button', { class: 'link', style: 'justify-self:start', onclick: () => openIntro(App) }, 'Rivedi l\'introduzione'),
-      h('button', { class: 'btn primary', onclick: async () => { await V.saveSettings({ weightKg: weight.value ? Number(weight.value) : null, autoLockMin: lockMin.get(), discreet: discreet.get() }); toast('Impostazioni salvate'); App.refresh(); } }, 'Salva')),
+      h('button', { class: 'btn primary', onclick: async () => { await V.saveSettings({ weightKg: weight.value ? Number(weight.value) : null, autoLockMin: lockMin.get(), discreet: discreet.get(), haptics: vibra.get() }); setHaptics(vibra.get()); toast('Impostazioni salvate'); App.refresh(); } }, 'Salva')),
 
     await bioSettings(App),
 

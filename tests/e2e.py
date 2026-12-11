@@ -240,8 +240,11 @@ async def open_kegel(p):
         print('DUMP', await p.evaluate("({hash: location.hash, overlays: [...document.querySelectorAll('.run,.over,.sheet-wrap,.lock')].map(e=>e.className), main: document.querySelector('main')?.innerText.slice(0,120)})"))
         await p.screenshot(path=SHOTS+'zz-dump.png')
     for _ in range(4):
-        await p.click('.quick button:has-text("Kegel")')
-        try: await p.wait_for_selector('.run.kegel', timeout=1500); return
+        # Il Kegel può aprirsi in ritardo (dopo la transizione): se è già aperto non ritocco, altrimenti il tocco va su un'app inerte.
+        if await p.locator('.run.kegel').count(): return
+        try: await p.click('.quick button:has-text("Kegel")', timeout=3000)
+        except Exception: pass
+        try: await p.wait_for_selector('.run.kegel', timeout=3000); return
         except Exception: pass
     raise AssertionError('Kegel non si apre')
 
@@ -268,7 +271,7 @@ async def main():
         await p.keyboard.press('Escape'); await p.wait_for_timeout(200)
         await p.screenshot(path=SHOTS+'02-today-empty.png')
         # manual entry
-        await p.click('.quick button:has-text("Registra")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet'); await p.wait_for_timeout(450)
+        await p.click('.quick button:has-text("Registra una sessione")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet'); await p.wait_for_timeout(450)
         await p.screenshot(path=SHOTS+'03-form.png', full_page=True)
         await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva sessione")'); await p.wait_for_timeout(500)
         print('after manual:', await p.evaluate("(async()=> (await import('./js/vault.js')).list('sessions').length)()"))
@@ -373,7 +376,7 @@ async def main():
         await p.fill('.sheet-wrap:not(.out) .sheet input[type=text]', 'Toy di prova'); await p.fill('.sheet-wrap:not(.out) .sheet input[type=number]', '40')
         await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva")'); await p.wait_for_timeout(400)
         await p.evaluate("location.hash='#/oggi'"); await p.wait_for_timeout(400)
-        await p.click('.quick button:has-text("Registra")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet'); await p.wait_for_timeout(300)
+        await p.click('.quick button:has-text("Registra una sessione")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet'); await p.wait_for_timeout(300)
         check('form: niente chip Giocattolo nelle nuove voci', not await p.evaluate("[...document.querySelectorAll('.sheet-wrap:not(.out) .sheet .chip')].some(c=>c.textContent==='Giocattolo')"))
         await p.click('.sheet-wrap:not(.out) .sheet .chip:has-text("Toy di prova")'); await p.click('.sheet-wrap:not(.out) .sheet .chip:has-text("Audio guidato")')
         usi0 = await vault(p, "V.getRec('library','l1').usi")
@@ -407,7 +410,7 @@ async def main():
         check('filtro per tag delle fantasie', n_doccia == 2, n_doccia)
         await p.screenshot(path=SHOTS+'28-fantasie.png', full_page=True)
         await p.evaluate("location.hash='#/oggi'"); await p.wait_for_timeout(300)
-        await p.click('.quick button:has-text("Registra")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet'); await p.wait_for_timeout(300)
+        await p.click('.quick button:has-text("Registra una sessione")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet'); await p.wait_for_timeout(300)
         await p.click('.sheet-wrap:not(.out) .sheet .chip:has-text("Fantasia di prova")')
         await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva sessione")'); await p.wait_for_timeout(500)
         fid = await vault(p, "V.list('fantasies').find(f=>f.titolo==='Fantasia di prova').id")
@@ -426,7 +429,7 @@ async def main():
         await p.wait_for_timeout(3200); await p.screenshot(path=SHOTS+'29-benessere-sfida.png', full_page=True)
         await p.evaluate("location.hash='#/oggi'"); await p.wait_for_timeout(400)
         check('sfida visibile in Oggi', 'Astinenza' in await p.inner_text('.quick'))
-        await p.click('.quick button:has-text("Registra")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet'); await p.wait_for_timeout(300)
+        await p.click('.quick button:has-text("Registra una sessione")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet'); await p.wait_for_timeout(300)
         await p.click('.sheet-wrap:not(.out) .sheet .seg button:has-text("Tanta")'); await p.click('.sheet-wrap:not(.out) .sheet .seg button:has-text("Qualche ora")')
         await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva sessione")'); await p.wait_for_timeout(500)
         last = await vault(p, "V.list('sessions').sort((a,b)=>b.updatedAt-a.updatedAt)[0]")
@@ -525,9 +528,28 @@ async def main():
         await p.click('.quick button.quick-log'); await p.wait_for_timeout(500)
         q = await vault(p, "V.list('sessions').sort((a,b)=>b.updatedAt-a.updatedAt)[0]")
         check('voce rapida salvata', await vault(p, "V.list('sessions').length") == n0 + 1 and q.get('quick') is True)
-        await p.click('#toasts .toast-action'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet button:has-text("Salva modifiche")')
+        await p.click('#toasts .toast-action:has-text("Completa")'); await p.wait_for_selector('.sheet-wrap:not(.out) .sheet button:has-text("Salva modifiche")')
         await p.click('.sheet-wrap:not(.out) .sheet button:has-text("Salva modifiche")'); await p.wait_for_timeout(400)
         check('voce rapida completata', (await vault(p, f"V.getRec('sessions','{q['id']}')")).get('quick') is False)
+        # registrata per sbaglio: Annulla la toglie
+        await p.evaluate("document.getElementById('toasts').innerHTML=''")
+        n1 = await vault(p, "V.list('sessions').length")
+        await p.click('.quick button.quick-log'); await p.wait_for_timeout(500)
+        await p.click('#toasts .toast-action:has-text("Annulla")'); await p.wait_for_timeout(500)
+        check('registra al volo: Annulla la toglie', await vault(p, "V.list('sessions').length") == n1 and 'Annullata' in await p.inner_text('#toasts'))
+        # gruppi di pulsanti fuori da <label> (su iOS la label girava il tocco al primo pulsante) e vibrazione
+        await p.evaluate("window.__vib=[]; navigator.vibrate = p => { window.__vib.push(p); return true; }")
+        await p.evaluate("location.hash='#/altro/sicurezza'"); await p.wait_for_timeout(600)
+        labels_ok = await p.evaluate("[...document.querySelectorAll('main .seg, main .chips, main .scale')].every(g => !g.closest('label'))")
+        await p.click('main .seg button:text-is("Respiro")'); await p.wait_for_timeout(200)
+        check('impostazioni: gruppi di scelta fuori da label, la scelta resta', labels_ok and await p.get_attribute('main .seg button:text-is("Respiro")', 'aria-pressed') == 'true')
+        check('vibrazione: tocco su una scelta', len(await p.evaluate("window.__vib")) >= 1)
+        await p.click('main label.switch:has-text("Vibrazione")'); await p.click('main section:has(h2:text-is("Profilo")) button:text-is("Salva")'); await p.wait_for_timeout(400)
+        await p.evaluate("window.__vib=[]")
+        await p.click('main .seg button:text-is("Penombra")'); await p.wait_for_timeout(200)
+        check('vibrazione: disattivabile', await vault(p, "V.settings().haptics") is False and len(await p.evaluate("window.__vib")) == 0)
+        await p.click('main label.switch:has-text("Vibrazione")'); await p.click('main section:has(h2:text-is("Profilo")) button:text-is("Salva")'); await p.wait_for_timeout(400)
+        await p.click('main .seg button:text-is("Nessuno")'); await p.click('main section:has(h2:text-is("Sessione guidata")) button:text-is("Salva")'); await p.wait_for_timeout(300)
         # controllo ed erezione con dati di prova
         await p.evaluate("""(async()=>{ const V=await import('./js/vault.js'); const d=n=>{const x=new Date(); x.setDate(x.getDate()-n); return x.toISOString();};
           for (let i=0;i<8;i++) await V.put('sessions',{id:'c'+i,kind:'solo',date:d(i*4+1),durationMin:20,orgasm:true,intensity:7,satisfaction:7,edgeCycles:2,protocolId:'classico',peakLevel:8,climbSec:240+i*30,accident:i===1,erection:i<4?2:4,stimuli:[]});
