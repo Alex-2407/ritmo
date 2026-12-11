@@ -671,3 +671,11 @@ table.data td.num, table.data th.num { text-align: right; }
 .item.pickable[aria-pressed="true"] { background: color-mix(in srgb, var(--rose) 10%, transparent); }
 .item.pickable[aria-pressed="true"]::before { border-color: var(--rose); background: var(--rose) radial-gradient(circle, var(--bg) 0 3px, transparent 4px); }
 .item.pickable:hover { padding-left: 44px; }
+
+/* Interruttore invisibile dentro i pulsanti: su iPhone (iOS 26.5+) il tic aptico arriva solo da un tocco vero
+   su un interruttore nativo. Copre il pulsante, non si vede, il clic risale al pulsante. Vedi js/haptics.js. */
+.hx {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0;
+  opacity: 0; z-index: 5; cursor: inherit; -webkit-tap-highlight-color: transparent;
+}
+.no-haptics .hx { display: none; }

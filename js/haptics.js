@@ -1,10 +1,12 @@
-// Vibrazione. Android (e i browser che la supportano) usano navigator.vibrate con schemi diversi per evento.
-// Safari su iPhone non ha navigator.vibrate: da iOS 18 un interruttore <input switch> dà un "tic" aptico quando
-// cambia stato. iOS lo concede solo DENTRO il gesto dell'utente (lo stesso tocco, senza attese né setTimeout):
-// per questo il primo tic parte subito, e attachTapHaptics() fa un tic a ogni tocco su pulsanti e scelte.
-// Gli eventi che arrivano da un timer (fine pausa, fasi del Kegel) su iPhone non possono vibrare.
+// Vibrazione.
+// - Android (e i browser con navigator.vibrate): schemi diversi per evento.
+// - iPhone: Safari non ha navigator.vibrate. L'unico modo è l'interruttore nativo <input type="checkbox" switch>,
+//   che dà un "tic" quando cambia stato. Fino a iOS 26.4 bastava cliccarlo da codice (iosTick); da iOS 26.5 Apple
+//   lo concede solo a un tocco vero del dito sull'interruttore. Per questo dentro ogni pulsante metto un
+//   interruttore invisibile che lo copre tutto: il dito tocca quello (tic), e il clic risale al pulsante come sempre.
+// Su iPhone quindi vibra ogni tocco; non può vibrare ciò che arriva da un timer (fine pausa, fasi del Kegel).
 let enabled = true;
-export const setHaptics = on => { enabled = on !== false; };
+export const setHaptics = on => { enabled = on !== false; document.documentElement.classList.toggle('no-haptics', !enabled); };
 export const canVibrate = () => typeof navigator.vibrate === 'function';
 
 const PATTERNS = {
@@ -18,10 +20,10 @@ const PATTERNS = {
 };
 
 let lastTick = 0;
-// Come la libreria ios-haptics: un interruttore nuovo, nascosto, cliccato e tolto subito.
+// iOS fino a 26.4: interruttore nuovo, nascosto, cliccato da codice e tolto subito (come la libreria ios-haptics).
 function iosTick() {
   const now = performance.now();
-  if (now - lastTick < 50) return; // un solo tic per tocco, anche se più parti dell'app lo chiedono
+  if (now - lastTick < 50) return; // un solo tic per tocco
   lastTick = now;
   try {
     const label = document.createElement('label');
@@ -38,19 +40,52 @@ function iosTick() {
 
 export function haptic(kind = 'tap') {
   if (!enabled) return;
-  const p = PATTERNS[kind] || PATTERNS.tap;
   try {
-    if (canVibrate()) { navigator.vibrate(p); return; }
-    iosTick(); // subito, dentro il gesto
+    if (canVibrate()) { navigator.vibrate(PATTERNS[kind] || PATTERNS.tap); return; }
+    iosTick();
   } catch { }
 }
 
-// iPhone: un tic a ogni tocco su pulsanti, interruttori e cursori. Ascolto in cattura, così parte nello stesso gesto.
+// iOS 26.5+: l'interruttore invisibile dentro il pulsante. aria-hidden e fuori dal Tab: tastiera e lettori di
+// schermo vedono solo il pulsante.
+function arm(btn) {
+  if (btn.querySelector(':scope > .hx')) return;
+  const sw = document.createElement('input');
+  sw.type = 'checkbox'; sw.setAttribute('switch', ''); sw.className = 'hx';
+  sw.tabIndex = -1; sw.setAttribute('aria-hidden', 'true');
+  sw.addEventListener('mousedown', e => e.preventDefault()); // il fuoco resta sul pulsante
+  // Il clic "attiva" l'interruttore, non il pulsante: se il pulsante invia un modulo, lo invio io.
+  sw.addEventListener('click', () => {
+    if (btn.type === 'submit' && btn.form && !btn.disabled) btn.form.requestSubmit(btn);
+  });
+  if (getComputedStyle(btn).position === 'static') btn.style.position = 'relative';
+  btn.append(sw);
+}
+const TARGETS = 'button'; // i cursori a trascinamento no: lì il dito scorre, non tocca
+function armAll(root) {
+  if (!(root instanceof Element)) return;
+  if (root.matches(TARGETS)) arm(root);
+  root.querySelectorAll(TARGETS).forEach(arm);
+}
+
 export function attachTapHaptics() {
-  if (canVibrate()) return; // su Android ci pensano gli schemi dei singoli eventi
+  if (canVibrate()) return; // Android: ci pensano gli schemi dei singoli eventi
+  // iPhone con iOS fino a 26.4: tic da codice a ogni tocco (sui pulsanti senza interruttore, es. appena creati).
   document.addEventListener('click', e => {
     const t = e.target;
-    if (!enabled || !(t instanceof Element) || t.closest('head')) return;
+    if (!enabled || !(t instanceof Element) || t.closest('head') || t.classList.contains('hx')) return;
     if (t.closest('button:not([disabled]), [role="slider"], input[type="checkbox"], a[href]')) iosTick();
   }, true);
+  // iPhone con iOS 26.5 e successivi: interruttori invisibili dentro i pulsanti, anche quelli disegnati dopo.
+  if (!matchMedia('(pointer: coarse)').matches && !window.__forceHx) return;
+  const start = () => {
+    armAll(document.body);
+    // Anche quando un pulsante cambia testo (textContent toglie i figli): lo riarmo.
+    new MutationObserver(ms => ms.forEach(m => {
+      m.addedNodes.forEach(armAll);
+      const host = m.target instanceof Element ? m.target.closest(TARGETS) : null;
+      if (host) arm(host);
+    })).observe(document.body, { childList: true, subtree: true });
+  };
+  document.body ? start() : addEventListener('DOMContentLoaded', start, { once: true });
 }

@@ -68,7 +68,8 @@ async def gh(route):
 IOS_HAPTICS = """
 // Come Safari su iPhone: niente navigator.vibrate. Conto i clic sull'interruttore nascosto e se avvengono dentro un gesto.
 Object.defineProperty(Navigator.prototype, 'vibrate', { value: undefined, configurable: true });
-window.__ticks = 0; window.__ticksOutside = 0; let inGesture = false;
+window.__ticks = 0; window.__ticksOutside = 0; let inGesture = false; window.__forceHx = true; window.__hxHits = 0;
+addEventListener('click', e => { if (e.target.matches?.('input.hx[switch]')) window.__hxHits++; }, true);
 addEventListener('click', () => { inGesture = true; setTimeout(() => { inGesture = false; }, 0); }, true);
 const orig = HTMLElement.prototype.click;
 HTMLElement.prototype.click = function () { if (this.tagName === 'LABEL' && this.parentNode === document.head) { if (inGesture) window.__ticks++; else window.__ticksOutside++; } return orig.call(this); };
@@ -244,17 +245,19 @@ def tiny_png():
 
 async def open_kegel(p):
     # Il tocco durante una transizione di pagina si perde (come sul telefono): se non si apre, riprovo.
-    try: await p.wait_for_selector('.quick button:has-text("Kegel")', timeout=5000)
+    try: await p.wait_for_selector('.quick .rows button:has-text("Kegel")', timeout=5000)
     except Exception:
         print('DUMP', await p.evaluate("({hash: location.hash, overlays: [...document.querySelectorAll('.run,.over,.sheet-wrap,.lock')].map(e=>e.className), main: document.querySelector('main')?.innerText.slice(0,120)})"))
         await p.screenshot(path=SHOTS+'zz-dump.png')
     for _ in range(4):
         # Il Kegel può aprirsi in ritardo (dopo la transizione): se è già aperto non ritocco, altrimenti il tocco va su un'app inerte.
         if await p.locator('.run.kegel').count(): return
-        try: await p.click('.quick button:has-text("Kegel")', timeout=3000)
+        try: await p.click('.quick .rows button:has-text("Kegel")', timeout=3000)
         except Exception: pass
         try: await p.wait_for_selector('.run.kegel', timeout=3000); return
         except Exception: pass
+    print('KEGEL DUMP', await p.evaluate("({hash: location.hash, inert: document.getElementById('app').inert, body:[...document.body.children].map(e=>e.tagName+'.'+e.className).join(' | '), toasts: document.getElementById('toasts').innerText, quick: !!document.querySelector('.quick')})"))
+    await p.screenshot(path=SHOTS+'zz-kegel.png')
     raise AssertionError('Kegel non si apre')
 
 async def glow_discard(p):
@@ -708,12 +711,14 @@ async def main():
             const a=new TextDecoder().decode(new Uint8Array(await V.readAudio(v.id))); const b=new Uint8Array(await V.readImage(x.id)); return a.includes('VOCEMARKER') && b[1]===0x50 && x.tech==='squeeze' ? 'ok' : 'contenuto diverso'; })()""")
         check('file: B ritrova voce e illustrazioni', gotB == 'ok', gotB)
         # iPhone (B senza navigator.vibrate): un tic nello stesso tocco, su pulsanti e scelte
-        await q.evaluate("window.__ticks=0; window.__ticksOutside=0")
+        # iOS 26.5+: il dito tocca un interruttore nativo invisibile dentro il pulsante; il pulsante funziona come prima
+        await q.evaluate("window.__hxHits=0")
         await q.evaluate("location.hash='#/diario'"); await q.wait_for_timeout(500)
         await q.click('main .seg button:text-is("Da solo")'); await q.wait_for_timeout(200)
-        await q.click('.tabbar button.tab >> nth=0'); await q.wait_for_timeout(300)
-        t_in, t_out = await q.evaluate("[window.__ticks, window.__ticksOutside]")
-        check('vibrazione iPhone: tic dentro il gesto, uno per tocco', t_in == 2 and t_out == 0, f'{t_in} dentro, {t_out} fuori')
+        pressed = await q.get_attribute('main .seg button:text-is("Da solo")', 'aria-pressed')
+        await q.click('.tabbar button.tab >> nth=0'); await q.wait_for_timeout(500)
+        hits, armed, hash_ = await q.evaluate("[window.__hxHits, [...document.querySelectorAll('button')].every(b => b.querySelector(':scope > input.hx[switch]')), location.hash]")
+        check('vibrazione iPhone: il tocco passa dall interruttore nativo e il pulsante risponde', hits == 2 and pressed == 'true' and armed and hash_ == '#/oggi', f'{hits} tocchi, premuto {pressed}, tutti armati {armed}, {hash_}')
         await q.evaluate("(async()=>{const V=await import('./js/vault.js'); await V.put('ideas',{id:'fromB',title:'Idea da B',cat:'Tecnica',status:'da provare'});})()")
         await q.evaluate("(async()=>{ await (await import('./js/app.js')).App.syncNow() })()"); await q.wait_for_timeout(2500)
         await p.evaluate("(async()=>{ await (await import('./js/app.js')).App.syncNow() })()"); await p.wait_for_timeout(2500)

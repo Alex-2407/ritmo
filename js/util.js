@@ -1,6 +1,9 @@
 // Piccole utilità DOM e formattazione. Tutto il testo utente passa da text node: niente innerHTML con dati.
 import { haptic } from './haptics.js';
 
+// Versione mostrata in Impostazioni: serve a capire se un dispositivo ha già preso l'ultimo aggiornamento.
+export const APP_VERSION = '5.6';
+
 export function h(tag, attrs, ...children) {
   const el = tag === 'svg' || attrs?.svg ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
   if (attrs) {
@@ -213,7 +216,8 @@ export const normTag = t => String(t || '').trim().toLowerCase().replace(/^#/, '
 
 // Interruttore sì/no con etichetta. Restituisce la label; .get() legge lo stato.
 export function toggle(label, checked, hint) {
-  const input = h('input', { type: 'checkbox', role: 'switch', checked });
+  // switch: su iPhone l'interruttore nativo dà anche il tic aptico al tocco.
+  const input = h('input', { type: 'checkbox', role: 'switch', switch: true, checked });
   const el = h('label', { class: 'switch' }, h('span', { class: 'stack', style: 'gap:2px' }, h('span', null, label), hint ? h('span', { class: 'hint' }, hint) : null), input);
   el.get = () => input.checked;
   return el;

@@ -1,4 +1,4 @@
-import { h, s, clear, uid, sheet, scale, chips, field, toggle, toast, confirmSheet, dayKey, parseDay, fmtDay, fmtDayLong, round1, fmtNum } from './util.js';
+import { h, s, clear, uid, sheet, scale, chips, field, toggle, toast, confirmSheet, dayKey, parseDay, fmtDay, fmtDayLong, round1, fmtNum, APP_VERSION } from './util.js';
 import { TROPHIES, healthDue, correlations, MIN_CORR_N, morningTrend, challengeState } from './algo.js';
 import { seg } from './v-log.js';
 import { icon } from './icons.js';
@@ -305,6 +305,7 @@ async function sicurezza(main, App) {
       field('Peso (kg)', weight, 'Serve solo per stimare le calorie bruciate.'),
       field('Blocco automatico dopo', lockMin),
       discreet, vibra,
+      h('p', { class: 'small faint', 'data-version': '' }, `Versione ${APP_VERSION}`),
       h('button', { class: 'link', style: 'justify-self:start', onclick: () => openIntro(App) }, 'Rivedi l\'introduzione'),
       h('button', { class: 'btn primary', onclick: async () => { await V.saveSettings({ weightKg: weight.value ? Number(weight.value) : null, autoLockMin: lockMin.get(), discreet: discreet.get(), haptics: vibra.get() }); setHaptics(vibra.get()); toast('Impostazioni salvate'); App.refresh(); } }, 'Salva')),
 

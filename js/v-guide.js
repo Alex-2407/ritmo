@@ -51,8 +51,8 @@ function runGuided(App, proto, tech = null, extras = {}) {
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const metroBtn = h('button', { class: 'metro', 'aria-pressed': String(settings.metroOn !== false), title: 'Metronomo', onclick: () => {
     const on = metro.toggle(); metroBtn.setAttribute('aria-pressed', String(on)); drawMetro();
-  } }, h('i'), h('span'));
-  const drawMetro = () => { metroBtn.lastChild.textContent = metro.on && metro.bpm ? `${metro.bpm} bpm` : metro.on ? 'ritmo' : 'ritmo spento'; };
+  } }, h('i'), h('span', { class: 'metro-label' }));
+  const drawMetro = () => { metroBtn.querySelector('.metro-label').textContent = metro.on && metro.bpm ? `${metro.bpm} bpm` : metro.on ? 'ritmo' : 'ritmo spento'; };
   const metro = createMetronome({
     on: settings.metroOn !== false, sound: settings.metroSound || 'battito', pattern: settings.metroPattern || 'sale', base: settings.metroBase || 60,
     onBeat: bpm => {
